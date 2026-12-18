@@ -1,0 +1,102 @@
+import asyncio
+import json
+from pathlib import Path
+
+from agentsweep.config import LOG
+from agentsweep.domain.models import Item, Report, now, protect, result
+from agentsweep.domain.snapshot import Snapshot, snapshot
+from agentsweep.ports.interfaces import Cleaner, FileSystem
+
+
+class ScanService:
+    def __init__(self, cleaners: list[Cleaner]):
+        self.cleaners = {c.id: c for c in cleaners}
+        self.items = {}
+
+    async def module(self, c):
+        try:
+            items = [item async for item in c.scan()]
+        except Exception as exc:
+            items = [
+                Item(
+                    category=c.id,
+                    path=c.id,
+                    verdict=protect(str(exc) or type(exc).__name__),
+                )
+            ]
+        return c.id, sorted(items, key=lambda i: -i.size)
+
+    async def scan(self, categories=None):
+        self.items = {}
+        token = snapshot.set(Snapshot())
+        try:
+            tasks = [
+                asyncio.create_task(self.module(self.cleaners[k]))
+                for k in categories or self.cleaners
+            ]
+        finally:
+            snapshot.reset(token)
+        for task in asyncio.as_completed(tasks):
+            category, items = await task
+            self.items.update({i.id: i for i in items})
+            yield category, items
+
+
+def unique(items):
+    paths = {
+        Path(i.path)
+        for i in items
+        if i.category in {"worktrees", "deps", "builds", "browser_profiles"}
+    }
+    return [
+        i for i in items if not any(parent in paths for parent in Path(i.path).parents)
+    ]
+
+
+class CleanService:
+    def __init__(self, scan: ScanService, fs: FileSystem, log=LOG):
+        self.scan = scan
+        self.fs = fs
+        self.log = log
+
+    async def clean(self, ids):
+        if (
+            not ids
+            or len(ids) != len(set(ids))
+            or not set(ids) <= self.scan.items.keys()
+        ):
+            raise ValueError("Ungültige oder veraltete Auswahl")
+        selected = [self.scan.items[k] for k in ids]
+        if not all(i.verdict.allowed for i in selected):
+            raise ValueError("Geschützter Eintrag")
+        self.scan.items = {}
+        results = []
+        self.log.parent.mkdir(exist_ok=True, parents=True)
+        start = self.fs.free()
+        with self.log.open("a", encoding="utf-8") as log:
+            for item in unique(selected):
+                cleaner = self.scan.cleaners[item.category]
+                before = self.fs.free()
+                try:
+                    verdict = await cleaner.verify(item)
+                    if verdict.allowed:
+                        outcome = await cleaner.clean(item)
+                    else:
+                        outcome = result(item, False, verdict.reason)
+                except Exception as exc:
+                    outcome = result(item, False, str(exc) or type(exc).__name__)
+                outcome = outcome.model_copy(update={"gained": self.fs.free() - before})
+                line = {
+                    "time": now().isoformat(),
+                    "path": item.path,
+                    "category": item.category,
+                    "size": item.size,
+                    "shared": item.shared,
+                    "reason": item.verdict.reason,
+                    "result": outcome.model_dump(),
+                }
+                log.write(json.dumps(line, ensure_ascii=False) + "\n")
+                log.flush()
+                results.append(outcome)
+        free = self.fs.free()
+        return Report(results=results, gained=free - start, free=free)

@@ -1,0 +1,13 @@
+roots = ["C:/code"]
+protected = []
+profile_dirs = []
+
+[max_age_days]
+worktrees = 3
+deps = 7
+builds = 7
+browser_profiles = 1
+docker_images = 7
+
+[docker]
+build_cache_limit_gb = 20
