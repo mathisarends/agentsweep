@@ -1,0 +1,131 @@
+import argparse
+import asyncio
+import json
+import subprocess
+import sys
+
+from .adapters.windows.system import Commands, Processes, WindowsFS
+from .app.services import CleanService, ScanService, unique
+from .cleaners.browser_profiles import BrowserProfiles
+from .cleaners.builds import Builds
+from .cleaners.caches import Caches
+from .cleaners.deps import Dependencies
+from .cleaners.docker import DockerBuildCache, DockerImages
+from .cleaners.worktrees import Worktrees
+from .config import Config
+from .domain.models import size_text
+
+CATEGORIES = (
+    Worktrees,
+    Dependencies,
+    Builds,
+    BrowserProfiles,
+    DockerImages,
+    DockerBuildCache,
+    Caches,
+)
+
+
+def services(cfg):
+    fs = WindowsFS(cfg)
+    processes = Processes()
+    cmd = Commands()
+    scan = ScanService([cls(cfg, fs, processes, cmd) for cls in CATEGORIES])
+    return scan, CleanService(scan, fs)
+
+
+async def run(args, scan, clean):
+    output_json = getattr(args, "json", False)
+    categories = getattr(args, "categories", None)
+    async for name, items in scan.scan(categories):
+        if output_json:
+            continue
+        print(f"\n{name} · {len(items)} · {size_text(sum(i.size for i in items))}")
+        for i in items:
+            date = (
+                i.activity.astimezone().strftime("%d.%m.%Y %H:%M")
+                if i.activity
+                else "-"
+            )
+            label = "frei" if i.verdict.allowed else "geschützt"
+            shared = f" + {size_text(i.shared)} verlinkt" if i.shared else ""
+            print(
+                f"  {label}  {i.path}  {size_text(i.size)}{shared}  {date}  {i.verdict.reason}",
+                flush=True,
+            )
+    if output_json:
+        print(json.dumps([i.model_dump(mode="json") for i in scan.items.values()]))
+        return 0
+    if args.command == "scan":
+        return 0
+    selected = unique([i for i in scan.items.values() if i.verdict.allowed])
+    if not selected:
+        print("Keine löschbaren Einträge.")
+        return 0
+    print(
+        f"\n{len(selected)} Einträge · {size_text(sum(i.size for i in selected))} geschätzt"
+    )
+    if not args.yes and input("Dauerhaft aufräumen? [j/N] ").strip().lower() not in (
+        "j",
+        "ja",
+        "y",
+        "yes",
+    ):
+        return 0
+    report = await clean.clean([i.id for i in selected])
+    for item, outcome in zip(selected, report.results, strict=True):
+        print(f"{item.path} · {outcome.reason}")
+    print(f"Gewinn auf C: {size_text(report.gained)}")
+    return int(any(not i.success for i in report.results))
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="agentsweep", description="Agent-Reste auf Windows aufräumen"
+    )
+    sub = parser.add_subparsers(dest="command")
+    scan_args = sub.add_parser("scan", help="Nur lesen")
+    scan_args.add_argument("--json", action="store_true")
+    scan_args.add_argument(
+        "categories", nargs="*", help=", ".join(c.id for c in CATEGORIES)
+    )
+    clean = sub.add_parser("clean", help="Vorschau und Bereinigung")
+    clean.add_argument(
+        "categories", nargs="*", help=", ".join(c.id for c in CATEGORIES)
+    )
+    clean.add_argument("--all", action="store_true")
+    clean.add_argument("--yes", action="store_true")
+    sub.add_parser("compact-docker", help="Docker-Festplatte komprimieren")
+    args = parser.parse_args()
+    if args.command in {"scan", "clean"}:
+        if set(args.categories) - {c.id for c in CATEGORIES}:
+            parser.error("Unbekannte Kategorie")
+        if args.command == "clean" and args.all == bool(args.categories):
+            clean.error("Gültige Kategorien oder --all angeben")
+        args.categories = list(dict.fromkeys(args.categories))
+    try:
+        if args.command == "compact-docker":
+            from .adapters.windows.diskpart import compact
+
+            return compact(Commands())
+        scan, cleaner = services(Config.load())
+        if args.command is None:
+            from .web.server import serve
+
+            return serve(scan, cleaner)
+        return asyncio.run(run(args, scan, cleaner))
+    except (
+        ValueError,
+        OSError,
+        RuntimeError,
+        EOFError,
+        subprocess.SubprocessError,
+    ) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

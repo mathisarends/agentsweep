@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="de">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>agentsweep · Speicher aufräumen</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      font:
+        15px/1.45 "Segoe UI",
+        system-ui,
+        sans-serif;
+      color: #192c2c;
+      background: #f6f8f8;
+      --green: #006c56;
+      --line: #dce4e3;
+      --dim: #566969;
+      accent-color: var(--green);
+    }
+    body {
+      margin: 0;
+      padding: 0 24px 132px;
+    }
+    main,
+    .bar {
+      max-width: 980px;
+      margin: auto;
+    }
+    header,
+    .row,
+    .bar,
+    .headline,
+    .summary,
+    .drive,
+    .dialogButtons,
+    .icon,
+    .entry,
+    button {
+      display: flex;
+      align-items: center;
+    }
+    header {
+      height: 85px;
+      gap: 10px;
+      font-size: 23px;
+      letter-spacing: -0.9px;
+      font-weight: 700;
+    }
+    svg {
+      width: 21px;
+      height: 21px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    header svg {
+      width: 35px;
+      height: 35px;
+      background: var(--green);
+      border-radius: 11px;
+      color: white;
+      padding: 5px;
+    }
+    .drive,
+    .bar,
+    .headline,
+    .summary {
+      justify-content: space-between;
+      gap: 18px;
+    }
+    .drive,
+    #list,
+    dialog {
+      background: white;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow: 0 2px 3px #16212204;
+    }
+    .drive {
+      padding: 27px 30px;
+      gap: 60px;
+    }
+    .drive section {
+      flex: 1;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 30px;
+      font-weight: 650;
+      letter-spacing: -1px;
+      line-height: 1.25;
+    }
+    h2 {
+      font-size: 19px;
+      letter-spacing: -0.4px;
+      font-weight: 650;
+    }
+    small,
+    .hint,
+    #status,
+    time,
+    .count {
+      color: var(--dim);
+      font-size: 13px;
+      font-weight: 400;
+      letter-spacing: 0;
+    }
+    .summary {
+      align-items: baseline;
+    }
+    .track {
+      margin: 14px 0 7px;
+      background: #e6eeed;
+      height: 9px;
+      border-radius: 20px;
+      overflow: hidden;
+    }
+    #used {
+      height: 100%;
+      background: #359988;
+      border-radius: 20px;
+      transition: width 0.3s;
+    }
+    button {
+      border: 1px solid #cdd9d7;
+      padding: 11px 17px;
+      border-radius: 9px;
+      justify-content: center;
+      gap: 9px;
+      font:
+        600 14px "Segoe UI",
+        sans-serif;
+      background: white;
+      color: inherit;
+      cursor: pointer;
+    }
+    button:hover:enabled {
+      background: #edf5f2;
+    }
+    button:disabled {
+      cursor: default;
+      color: #758786;
+    }
+    button.primary {
+      color: white;
+      background: var(--green);
+      border-color: transparent;
+      padding: 14px 24px;
+    }
+    button.primary:enabled:hover {
+      background: #005441;
+    }
+    button.primary:disabled {
+      color: #657876;
+      background: #e4ebea;
+    }
+    .headline {
+      margin: 31px 1px 14px;
+    }
+    #list {
+      overflow: hidden;
+    }
+    article + article {
+      border-top: 1px solid var(--line);
+    }
+    .row {
+      gap: 17px;
+      padding: 0 22px;
+      min-height: 70px;
+    }
+    input {
+      width: 17px;
+      height: 17px;
+      margin: 0;
+      cursor: pointer;
+      flex: none;
+    }
+    input:disabled {
+      cursor: default;
+    }
+    .row button {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 38px 1fr auto 105px 18px;
+      gap: 15px;
+      text-align: left;
+      border: 0;
+      border-radius: 0;
+      padding: 14px 0;
+      font-size: 15px;
+      min-width: 0;
+    }
+    .row button:hover:enabled {
+      background: transparent;
+      color: var(--green);
+    }
+    .row:hover {
+      background: #f9fbfa;
+    }
+    .icon {
+      justify-content: center;
+      width: 37px;
+      height: 37px;
+      border-radius: 10px;
+      color: var(--ink);
+      background: var(--bg);
+    }
+    .bytes {
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .arrow {
+      width: 17px;
+      color: var(--dim);
+      transition: transform 0.15s;
+    }
+    [aria-expanded="true"] .arrow {
+      transform: rotate(180deg);
+    }
+    .entry {
+      padding: 14px 22px;
+      gap: 17px;
+      background: #f8fbfa;
+      border-top: 1px solid var(--line);
+      font-size: 14px;
+    }
+    .entry div {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .entry small {
+      display: block;
+      margin-top: 3px;
+    }
+    .entry:has(:disabled),
+    .entry:has(:disabled) small {
+      color: #788686;
+      background: #f6f7f7;
+    }
+    .entry:has(:enabled) {
+      cursor: pointer;
+    }
+    time {
+      white-space: nowrap;
+    }
+    footer {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: white;
+      box-shadow: 0 -4px 18px #16212205;
+      border-top: 1px solid var(--line);
+      padding: 19px 24px;
+    }
+    .bar strong {
+      display: block;
+      font-size: 16px;
+    }
+    #notice:not(:empty) {
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+      padding: 16px 20px;
+      margin-top: 16px;
+      background: #e5f3ed;
+      border-radius: 12px;
+    }
+    #notice.error {
+      background: #ffe9e2;
+      color: #8c2c10;
+    }
+    dialog {
+      max-width: min(440px, 93vw);
+      padding: 28px;
+      color: inherit;
+    }
+    dialog::backdrop {
+      background: #0d252669;
+    }
+    dialog p {
+      margin: 15px 0 24px;
+    }
+    .dialogButtons {
+      gap: 10px;
+      justify-content: flex-end;
+    }
+    .spin {
+      animation: spin 1.4s linear infinite;
+    }
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+    @media (max-width: 680px) {
+      body {
+        padding: 0 12px 150px;
+      }
+      header {
+        height: 68px;
+      }
+      .drive {
+        padding: 20px;
+        align-items: stretch;
+        flex-direction: column;
+        gap: 16px;
+      }
+      h1 {
+        font-size: 25px;
+      }
+      .headline {
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .row,
+      .entry {
+        padding: 0 12px;
+        gap: 10px;
+      }
+      .row button {
+        grid-template-columns: 1fr auto 16px;
+        gap: 3px 8px;
+        font-size: 14px;
+      }
+      .icon {
+        display: none;
+      }
+      .count {
+        grid-column: 1;
+        grid-row: 2;
+      }
+      .arrow,
+      .row .bytes {
+        grid-row: 1/3;
+        grid-column: 3;
+      }
+      .row .bytes {
+        grid-column: 2;
+      }
+      .entry {
+        padding: 14px 12px;
+        flex-wrap: wrap;
+      }
+      .entry div {
+        min-width: 75%;
+      }
+      .entry time {
+        margin-left: 27px;
+      }
+      .entry .bytes {
+        margin-left: auto;
+      }
+      footer {
+        padding: 12px;
+      }
+      .bar {
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .bar button {
+        width: 100%;
+      }
+      .bar small {
+        display: none;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <svg viewBox="0 0 24 24">
+        <path
+          d="M4 20h15l-4-9H9zM8 13h8m-4-2 6-8M9 17l-1 3m5-3v3M3 5h4M5 3v4"
+        /></svg
+      >agentsweep
+    </header>
+    <div class="drive">
+      <section>
+        <div class="summary">
+          <h1 id="free">Laufwerk C:</h1>
+          <small id="capacity"></small>
+        </div>
+        <div class="track"><div id="used"></div></div>
+        <div class="summary hint">
+          <span id="taken"></span><span id="percent"></span>
+        </div>
+      </section>
+      <button id="rescan">
+        <svg viewBox="0 0 24 24">
+          <path
+            d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 15 3M4 13a8 8 0 0 0 15 3"
+          /></svg
+        >Neu scannen
+      </button>
+    </div>
+    <div id="notice" role="status"></div>
+    <div class="headline">
+      <h2>Kategorien</h2>
+      <span id="status" role="status"></span>
+    </div>
+    <div id="list"></div>
+  </main>
+  <footer>
+    <div class="bar">
+      <div>
+        <strong id="selection">Nichts ausgewählt</strong
+        ><small
+          >Schätzung ohne Hardlinks · Docker gibt Platz zunächst nur intern
+          frei</small
+        >
+      </div>
+      <button class="primary" id="clean" disabled>Aufräumen</button>
+    </div>
+  </footer>
+  <dialog id="dialog">
+    <h2>Dauerhaft aufräumen?</h2>
+    <p id="question"></p>
+    <div class="dialogButtons">
+      <button id="cancel" autofocus>Abbrechen</button
+      ><button class="primary" id="confirm">Jetzt aufräumen</button>
+    </div>
+  </dialog>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const token = new URLSearchParams(location.search).get("token");
+    const labels = {
+      worktrees: [
+        "Git-Worktrees",
+        "#266f58",
+        "#e1f3eb",
+        "M6 4v11m2 3c7 0 10-3 10-9 M9 18a3 3 0 1 0-6 0 3 3 0 1 0 6 0 M21 6a3 3 0 1 0-6 0 3 3 0 1 0 6 0",
+      ],
+      deps: [
+        "Projektabhängigkeiten",
+        "#4263a0",
+        "#e9effc",
+        "M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
+      ],
+      builds: [
+        "Build-Ordner",
+        "#926029",
+        "#fcf0dc",
+        "M3 6a2 2 0 0 1 2-2h5l3 3h7a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18",
+      ],
+      browser_profiles: [
+        "Browserprofile",
+        "#7259a2",
+        "#f0eafa",
+        "M3 8h18M6 5.5h.2M9 5.5h.2M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2zM8 18q4-5 8 0M14 13a2 2 0 1 0-4 0 2 2 0 0 0 4 0",
+      ],
+      docker_images: [
+        "Docker-Images",
+        "#2872a0",
+        "#e4f3fc",
+        "M2 12h16l3-3c2 6-4 11-10 11-5 0-8-3-9-8zM5 12V8h12v4M9 12V4h4v8",
+      ],
+      docker_build_cache: [
+        "Docker-Build-Cache",
+        "#2872a0",
+        "#e4f3fc",
+        "M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5",
+      ],
+      caches: [
+        "Paket-Caches",
+        "#996146",
+        "#f9ece6",
+        "M3 4h18v5H3zM5 9v11h14V9M10 13h4",
+      ],
+    };
+    let groups = {},
+      chosen = new Set(),
+      open = new Set(),
+      busy = false,
+      selectable = false,
+      total = 0;
+    const bytes = (n) => {
+      let u = 0;
+      while (Math.abs(n) >= 1000 && u < 4) {
+        n /= 1000;
+        u++;
+      }
+      return (
+        n.toLocaleString("de-DE", { maximumFractionDigits: 1 }) +
+        " " +
+        ["B", "KB", "MB", "GB", "TB"][u]
+      );
+    };
+    const count = (n) => (n === 1 ? "1 Eintrag" : n + " Einträge");
+    const sum = (items) => items.reduce((a, i) => a + i.size, 0);
+    const all = () => Object.values(groups).flat().filter(Boolean);
+    const selected = () => all().filter((i) => chosen.has(i.id));
+    const inside = (child, parent) =>
+      child.path.toLowerCase().startsWith(parent.path.toLowerCase() + "\\");
+    function select(items, value) {
+      for (const i of items) {
+        if (!value) {
+          chosen.delete(i.id);
+          continue;
+        }
+        if (selected().some((p) => inside(i, p))) continue;
+        for (const p of selected()) if (inside(p, i)) chosen.delete(p.id);
+        chosen.add(i.id);
+      }
+      sync();
+    }
+    function disk(free) {
+      $("free").textContent = bytes(free) + " frei auf C:";
+      $("capacity").textContent = bytes(total) + " gesamt";
+      $("taken").textContent = bytes(total - free) + " belegt";
+      $("percent").textContent = Math.round((100 * free) / total) + " % frei";
+      $("used").style.width = 100 - (100 * free) / total + "%";
+    }
+    function sync() {
+      const pick = selected(),
+        size = bytes(sum(pick));
+      $("selection").textContent = pick.length
+        ? count(pick.length) + " ausgewählt"
+        : "Nichts ausgewählt";
+      $("clean").disabled = busy || !pick.length;
+      $("clean").textContent = pick.length ? size + " aufräumen" : "Aufräumen";
+      $("rescan").disabled = busy;
+      $("rescan").querySelector("svg").classList.toggle("spin", busy);
+      for (const [key, items] of Object.entries(groups)) {
+        const enabled = (items || []).filter((i) => i.verdict.allowed);
+        const box = $(key).querySelector("input");
+        const n = enabled.filter((i) => chosen.has(i.id)).length;
+        box.disabled = !enabled.length || !selectable;
+        box.checked = n > 0 && n === enabled.length;
+        box.indeterminate = n > 0 && n < enabled.length;
+        for (const i of items || []) {
+          const b = $(i.id);
+          if (b) {
+            b.checked = chosen.has(i.id);
+            b.disabled =
+              !selectable ||
+              !i.verdict.allowed ||
+              pick.some((p) => inside(i, p));
+          }
+        }
+      }
+    }
+    function draw(key) {
+      const items = groups[key],
+        [title, ink, bg, d] = labels[key];
+      let row = $(key);
+      if (!row) {
+        row = document.createElement("article");
+        row.id = key;
+        $("list").append(row);
+      }
+      row.innerHTML =
+        '<div class="row"><input type="checkbox"><button><span class="icon"><svg viewBox="0 0 24 24"><path/></svg></span><span></span><span class="count"></span><span class="bytes"></span><svg class="arrow" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button></div>';
+      row.style.setProperty("--ink", ink);
+      row.style.setProperty("--bg", bg);
+      row.querySelector("path").setAttribute("d", d);
+      const button = row.querySelector("button"),
+        box = row.querySelector("input");
+      button.children[1].textContent = title;
+      button.children[2].textContent = items
+        ? count(items.length)
+        : "Wird geprüft …";
+      button.children[3].textContent = items ? bytes(sum(items)) : "–";
+      button.setAttribute("aria-expanded", open.has(key));
+      box.setAttribute("aria-label", title + " auswählen");
+      box.onchange = () =>
+        select(
+          items.filter((i) => i.verdict.allowed),
+          box.checked,
+        );
+      button.onclick = () => {
+        open.has(key) ? open.delete(key) : open.add(key);
+        draw(key);
+        sync();
+        row.querySelector("button").focus();
+      };
+      if (!open.has(key) || !items) return;
+      for (const i of items) {
+        const label = document.createElement("label");
+        label.className = "entry";
+        label.innerHTML =
+          '<input type="checkbox"><div><span></span><small></small></div><time></time><span class="bytes"></span>';
+        const b = label.firstChild;
+        b.id = i.id;
+        b.onchange = () => select([i], b.checked);
+        label.querySelector("span").textContent = i.path;
+        label.querySelector("small").textContent =
+          (i.verdict.allowed ? "" : "Geschützt · ") +
+          i.verdict.reason +
+          (i.shared ? " · " + bytes(i.shared) + " mehrfach verlinkt" : "");
+        label.querySelector("time").textContent = i.activity
+          ? new Date(i.activity).toLocaleString("de-DE", {
+              dateStyle: "short",
+              timeStyle: "short",
+            })
+          : "–";
+        label.lastChild.textContent = bytes(i.size);
+        row.append(label);
+      }
+    }
+    async function request(path, data) {
+      const response = await fetch("/" + path, {
+        method: data ? "POST" : "GET",
+        headers: {
+          "X-Agentsweep-Token": token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(data),
+      });
+      if (!response.ok)
+        throw Error(
+          response.status === 403
+            ? "Zugriff verweigert. Öffne den Link aus der Konsole."
+            : "Anfrage fehlgeschlagen (" +
+                response.status +
+                "). Bitte neu scannen.",
+        );
+      return response;
+    }
+    function notice(text, error = false) {
+      $("notice").textContent = text;
+      $("notice").className = error ? "error" : "";
+    }
+    async function scan(keep = false) {
+      busy = true;
+      selectable = true;
+      chosen.clear();
+      groups = {};
+      $("list").replaceChildren();
+      sync();
+      if (!keep) notice("");
+      $("status").textContent = "Scan läuft …";
+      try {
+        const info = await (await request("disk")).json();
+        total = info.total;
+        disk(info.free);
+        for (const k of info.categories) {
+          groups[k] = null;
+          draw(k);
+        }
+        sync();
+        const reader = (await request("scan", {})).body
+          .pipeThrough(new TextDecoderStream())
+          .getReader();
+        let buffer = "",
+          doneCount = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const lines = (buffer + value).split("\n");
+          buffer = lines.pop();
+          for (const line of lines) {
+            const { category, items } = JSON.parse(line);
+            groups[category] = items;
+            draw(category);
+            sync();
+            $("status").textContent =
+              ++doneCount +
+              " von " +
+              info.categories.length +
+              " Kategorien geprüft";
+          }
+        }
+        if (doneCount !== info.categories.length)
+          throw Error("Scan unvollständig. Bitte neu scannen.");
+        $("status").textContent =
+          count(all().length) +
+          " · " +
+          all().filter((i) => !i.verdict.allowed).length +
+          " geschützt";
+      } catch (e) {
+        selectable = false;
+        chosen.clear();
+        notice(e.message, true);
+        $("status").textContent = "Scan abgebrochen";
+      } finally {
+        busy = false;
+        sync();
+      }
+    }
+    $("rescan").onclick = () => scan();
+    $("clean").onclick = () => {
+      const items = selected();
+      $("question").textContent =
+        count(items.length) +
+        " mit geschätzt " +
+        bytes(sum(items)) +
+        " werden bereinigt. Gelöschte Dateien landen nicht im Papierkorb." +
+        (items.some((i) => i.category === "docker_images")
+          ? " Lokale Docker-Images können unwiederbringlich verloren gehen."
+          : "");
+      $("dialog").showModal();
+    };
+    $("cancel").onclick = () => $("dialog").close();
+    $("confirm").onclick = async () => {
+      $("dialog").close();
+      busy = true;
+      selectable = false;
+      sync();
+      $("status").textContent = "Prüfen und aufräumen …";
+      const items = selected();
+      try {
+        const report = await (
+          await request("clean", { ids: items.map((i) => i.id) })
+        ).json();
+        disk(report.free);
+        const failures = report.results.filter((r) => !r.success);
+        notice(
+          "Auf C: " +
+            bytes(report.gained) +
+            " gewonnen · " +
+            (report.results.length - failures.length) +
+            " bereinigt · " +
+            failures.length +
+            " übersprungen" +
+            failures
+              .map(
+                (r) =>
+                  "\n" +
+                  items.find((i) => i.id === r.id).path +
+                  " — " +
+                  r.reason,
+              )
+              .join(""),
+        );
+        await scan(true);
+      } catch (e) {
+        chosen.clear();
+        busy = false;
+        sync();
+        notice(e.message, true);
+        $("status").textContent = "Bereinigung abgebrochen";
+      }
+    };
+    scan();
+  </script>
+</html>
