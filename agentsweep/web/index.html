@@ -416,8 +416,7 @@
       <div>
         <strong id="selection">Nichts ausgewählt</strong
         ><small
-          >Schätzung ohne Hardlinks · Docker gibt Platz zunächst nur intern
-          frei</small
+          >Schätzung für C: ohne Hardlinks, Docker, uv und pnpm</small
         >
       </div>
       <button class="primary" id="clean" disabled>Aufräumen</button>
@@ -435,6 +434,12 @@
     const $ = (id) => document.getElementById(id);
     const token = new URLSearchParams(location.search).get("token");
     const labels = {
+      crx: [
+        "Chromium-Installationsreste",
+        "#246659",
+        "#e1f3eb",
+        "M3 5h18v5H3zM5 10v10h14V10M12 5v8m-3 0 3 3 3-3",
+      ],
       worktrees: [
         "Git-Worktrees",
         "#266f58",
@@ -479,6 +484,7 @@
       ],
     };
     let groups = {},
+      pages = {},
       chosen = new Set(),
       open = new Set(),
       busy = false,
@@ -498,19 +504,26 @@
     };
     const count = (n) => (n === 1 ? "1 Eintrag" : n + " Einträge");
     const sum = (items) => items.reduce((a, i) => a + i.size, 0);
+    const estimate = (items) => items.reduce((a, i) => a + i.estimated_c, 0);
     const all = () => Object.values(groups).flat().filter(Boolean);
     const selected = () => all().filter((i) => chosen.has(i.id));
-    const inside = (child, parent) =>
-      child.path.toLowerCase().startsWith(parent.path.toLowerCase() + "\\");
+    const pageSize = 100;
+    function parentSelected(item, paths) {
+      const path = item.path.toLowerCase();
+      for (let n = path.lastIndexOf("\\"); n > 0; n = path.lastIndexOf("\\", n - 1)) {
+        if (paths.has(path.slice(0, n))) return true;
+      }
+      return false;
+    }
+    const pathsOf = (items) => new Set(items.map((i) => i.path.toLowerCase()));
     function select(items, value) {
       for (const i of items) {
-        if (!value) {
-          chosen.delete(i.id);
-          continue;
-        }
-        if (selected().some((p) => inside(i, p))) continue;
-        for (const p of selected()) if (inside(p, i)) chosen.delete(p.id);
-        chosen.add(i.id);
+        if (value) chosen.add(i.id);
+        else chosen.delete(i.id);
+      }
+      if (value) {
+        const pick = selected(), paths = pathsOf(pick);
+        for (const i of pick) if (parentSelected(i, paths)) chosen.delete(i.id);
       }
       sync();
     }
@@ -523,12 +536,13 @@
     }
     function sync() {
       const pick = selected(),
-        size = bytes(sum(pick));
+        paths = pathsOf(pick),
+        size = estimate(pick);
       $("selection").textContent = pick.length
         ? count(pick.length) + " ausgewählt"
         : "Nichts ausgewählt";
       $("clean").disabled = busy || !pick.length;
-      $("clean").textContent = pick.length ? size + " aufräumen" : "Aufräumen";
+      $("clean").textContent = size ? bytes(size) + " aufräumen" : "Aufräumen";
       $("rescan").disabled = busy;
       $("rescan").querySelector("svg").classList.toggle("spin", busy);
       for (const [key, items] of Object.entries(groups)) {
@@ -538,14 +552,15 @@
         box.disabled = !enabled.length || !selectable;
         box.checked = n > 0 && n === enabled.length;
         box.indeterminate = n > 0 && n < enabled.length;
-        for (const i of items || []) {
+        const start = (pages[key] || 0) * pageSize;
+        for (const i of (items || []).slice(start, start + pageSize)) {
           const b = $(i.id);
           if (b) {
             b.checked = chosen.has(i.id);
             b.disabled =
               !selectable ||
               !i.verdict.allowed ||
-              pick.some((p) => inside(i, p));
+              parentSelected(i, paths);
           }
         }
       }
@@ -585,7 +600,28 @@
         row.querySelector("button").focus();
       };
       if (!open.has(key) || !items) return;
-      for (const i of items) {
+      const start = (pages[key] || 0) * pageSize;
+      if (items.length > pageSize) {
+        const nav = document.createElement("div");
+        nav.className = "row";
+        const step = (title, offset, disabled) => {
+          const btn = document.createElement("button");
+          btn.style.display = "block";
+          btn.textContent = title;
+          btn.disabled = disabled;
+          btn.onclick = () => {
+            pages[key] = (pages[key] || 0) + offset;
+            draw(key);
+            sync();
+          };
+          nav.append(btn);
+        };
+        step("Zurück", -1, start === 0);
+        nav.append((start + 1) + "–" + Math.min(start + pageSize, items.length) + " von " + items.length);
+        step("Weiter", 1, start + pageSize >= items.length);
+        row.append(nav);
+      }
+      for (const i of items.slice(start, start + pageSize)) {
         const label = document.createElement("label");
         label.className = "entry";
         label.innerHTML =
@@ -636,6 +672,7 @@
       selectable = true;
       chosen.clear();
       groups = {};
+      pages = {};
       $("list").replaceChildren();
       sync();
       if (!keep) notice("");
@@ -693,9 +730,9 @@
       const items = selected();
       $("question").textContent =
         count(items.length) +
-        " mit geschätzt " +
-        bytes(sum(items)) +
-        " werden bereinigt. Gelöschte Dateien landen nicht im Papierkorb." +
+        " werden bereinigt. " +
+        (estimate(items) ? "Geschätzter Gewinn auf C: " + bytes(estimate(items)) + ". " : "Gewinn auf C: unbekannt. ") +
+        "Gelöschte Dateien landen nicht im Papierkorb." +
         (items.some((i) => i.category === "docker_images")
           ? " Lokale Docker-Images können unwiederbringlich verloren gehen."
           : "");
@@ -715,6 +752,7 @@
         ).json();
         disk(report.free);
         const failures = report.results.filter((r) => !r.success);
+        const names = new Map(items.map(i => [i.id, i.path]));
         notice(
           "Auf C: " +
             bytes(report.gained) +
@@ -727,7 +765,7 @@
               .map(
                 (r) =>
                   "\n" +
-                  items.find((i) => i.id === r.id).path +
+                  names.get(r.id) +
                   " — " +
                   r.reason,
               )

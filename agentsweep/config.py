@@ -27,6 +27,7 @@ BROWSER_ROOTS = tuple(
 
 
 class Ages(Model):
+    crx: NonNegativeInt = 1
     worktrees: NonNegativeInt = 3
     deps: NonNegativeInt = 7
     builds: NonNegativeInt = 7

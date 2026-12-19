@@ -1,3 +1,4 @@
+import _winapi
 import os
 import shutil
 import stat
@@ -14,6 +15,22 @@ from agentsweep.domain.snapshot import during_scan
 
 def extended(p: Path):
     return "\\\\?\\" + str(p)
+
+
+def check_unused(path: Path):
+    """Probe exclusive delete access without reading data or deleting on close."""
+    delete_access = 0x00010000  # DELETE, not FILE_FLAG_DELETE_ON_CLOSE
+    file_flag_open_reparse_point = 0x00200000
+    handle = _winapi.CreateFile(
+        extended(path),
+        delete_access,
+        0,
+        0,
+        _winapi.OPEN_EXISTING,
+        file_flag_open_reparse_point,
+        0,
+    )
+    _winapi.CloseHandle(handle)
 
 
 def linked(s):
@@ -125,13 +142,16 @@ class WindowsFS:
     def __init__(self, cfg: Config):
         self.protected = (*BROWSER_ROOTS, *cfg.protected, LOG.parent, CONFIG.parent)
 
-    def check(self, path, roots, *, allow_root=False):
+    def check(self, path, roots, *, allow_root=False, file=False):
         if not any(path.is_relative_to(r) and (allow_root or path != r) for r in roots):
             raise ValueError("Außerhalb der erlaubten Wurzeln")
         if any(overlap(path, r) for r in self.protected):
             raise ValueError("Geschützter Pfad")
         plain(path)
-        if not path.is_dir() or path.parent == path:
+        if file:
+            if not path.is_file():
+                raise ValueError("Keine reguläre Datei")
+        elif not path.is_dir() or path.parent == path:
             raise ValueError("Kein zulässiger Ordner")
 
     def remove(self, path):

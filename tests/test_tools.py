@@ -89,6 +89,19 @@ def test_cache_change(tmp_path):
     assert all("prune" not in c.args for c in cmd.run.call_args_list)
 
 
+def test_npm_estimate_excludes_npx_and_uncertain_caches(tmp_path):
+    p = tmp_path / "cache"
+    (p / "_cacache").mkdir(parents=True)
+    (p / "_cacache/pkg").write_bytes(b"cache")
+    (p / "_npx").mkdir()
+    (p / "_npx/other").write_bytes(b"other")
+    cmd = Mock()
+    cmd.run.return_value = str(p)
+    items, _ = harness(Caches, tmp_path, cmd)
+    assert sum(i.estimated_c for i in items) == 5
+    assert next(i for i in items if i.tool == "npm").path == str(p / "_cacache")
+
+
 def test_compact_only_after_confirmation(tmp_path):
     p = tmp_path / "docker_data.vhdx"
     p.write_bytes(b"test")

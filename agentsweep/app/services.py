@@ -46,7 +46,7 @@ def unique(items):
     paths = {
         Path(i.path)
         for i in items
-        if i.category in {"worktrees", "deps", "builds", "browser_profiles"}
+        if i.category in {"worktrees", "deps", "builds", "browser_profiles", "crx"}
     }
     return [
         i for i in items if not any(parent in paths for parent in Path(i.path).parents)

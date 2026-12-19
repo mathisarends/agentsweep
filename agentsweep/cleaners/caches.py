@@ -19,6 +19,10 @@ class Caches(Base):
             raise ValueError("Cache-Pfad unbekannt")
         p = Path(raw)
         self.fs.check(p, self.cfg.cache_dirs, allow_root=True)
+        if tool == "npm":
+            # npm cache clean targets the content-addressed cache, not _npx.
+            p = p / "_cacache"
+            self.fs.check(p, self.cfg.cache_dirs)
         return p
 
     def inspect(self, tool):

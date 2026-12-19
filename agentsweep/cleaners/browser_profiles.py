@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from .base import Folder, allow, linked, marker, old_enough, plain, protect
 
 PATTERN = re.compile(
+    r"HeadlessChrome[0-9]{9,16}|(?:browserrig|report|vizron)-chrome-[a-z0-9_]{8}|"
     r"(?:playwright(?:_chromiumdev|_firefoxdev|_webkitdev)?_profile-|playwright-(?:chromium|firefox|webkit)-profile-|browser-runtime-chrome-|(?:codex|agent|claude)-(?:browser|chrome)-profile-)[a-zA-Z0-9_-]{5,64}"
 )
 

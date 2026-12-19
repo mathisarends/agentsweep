@@ -3,12 +3,14 @@ import asyncio
 import json
 import subprocess
 import sys
+from collections import Counter
 
 from .adapters.windows.system import Commands, Processes, WindowsFS
 from .app.services import CleanService, ScanService, unique
 from .cleaners.browser_profiles import BrowserProfiles
 from .cleaners.builds import Builds
 from .cleaners.caches import Caches
+from .cleaners.crx import ChromiumPackages
 from .cleaners.deps import Dependencies
 from .cleaners.docker import DockerBuildCache, DockerImages
 from .cleaners.worktrees import Worktrees
@@ -20,6 +22,7 @@ CATEGORIES = (
     Dependencies,
     Builds,
     BrowserProfiles,
+    ChromiumPackages,
     DockerImages,
     DockerBuildCache,
     Caches,
@@ -40,7 +43,19 @@ async def run(args, scan, clean):
     async for name, items in scan.scan(categories):
         if output_json:
             continue
-        print(f"\n{name} · {len(items)} · {size_text(sum(i.size for i in items))}")
+        allowed = [i for i in items if i.verdict.allowed]
+        print(
+            f"\n{name} · {len(allowed)} von {len(items)} freigegeben · {size_text(sum(i.size for i in allowed))}",
+            flush=True,
+        )
+        if name == "crx" and len(items) > 100:
+            groups = Counter((i.verdict.allowed, i.verdict.reason) for i in items)
+            for (ok, reason), count in groups.most_common(10):
+                print(f"  {'frei' if ok else 'geschützt'} · {count} · {reason}")
+            print(
+                "  Einzelpfade über agentsweep scan crx --json oder die lokale Seite."
+            )
+            continue
         for i in items:
             date = (
                 i.activity.astimezone().strftime("%d.%m.%Y %H:%M")
@@ -56,15 +71,16 @@ async def run(args, scan, clean):
     if output_json:
         print(json.dumps([i.model_dump(mode="json") for i in scan.items.values()]))
         return 0
-    if args.command == "scan":
-        return 0
     selected = unique([i for i in scan.items.values() if i.verdict.allowed])
     if not selected:
         print("Keine löschbaren Einträge.")
         return 0
+    estimate = sum(i.estimated_c for i in selected)
     print(
-        f"\n{len(selected)} Einträge · {size_text(sum(i.size for i in selected))} geschätzt"
+        f"\n{len(selected)} Einträge · {size_text(estimate)} auf C: geschätzt (ohne Docker, uv, pnpm und Hardlinks)"
     )
+    if args.command == "scan":
+        return 0
     if not args.yes and input("Dauerhaft aufräumen? [j/N] ").strip().lower() not in (
         "j",
         "ja",
@@ -74,7 +90,12 @@ async def run(args, scan, clean):
         return 0
     report = await clean.clean([i.id for i in selected])
     for item, outcome in zip(selected, report.results, strict=True):
+        if item.category == "crx" and outcome.success and len(selected) > 100:
+            continue
         print(f"{item.path} · {outcome.reason}")
+    print(
+        f"{sum(r.success for r in report.results)} bereinigt · {sum(not r.success for r in report.results)} übersprungen"
+    )
     print(f"Gewinn auf C: {size_text(report.gained)}")
     return int(any(not i.success for i in report.results))
 

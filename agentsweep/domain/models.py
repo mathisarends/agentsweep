@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 
 def now():
@@ -37,6 +37,17 @@ class Item(Model):
     fingerprint: str = Field(default="", exclude=True)
     repo: Path | None = Field(default=None, exclude=True)
     tool: str = Field(default="", exclude=True)
+
+    @computed_field
+    @property
+    def estimated_c(self) -> int:
+        if not self.verdict.allowed or not self.path.lower().startswith("c:"):
+            return 0
+        if self.category.startswith("docker_") or (
+            self.category == "caches" and self.tool != "npm"
+        ):
+            return 0
+        return self.size
 
 
 class CleanResult(Model):

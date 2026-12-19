@@ -5,6 +5,7 @@ Lokales Aufräumwerkzeug für Windows mit Python 3.13, uv und Git. Aus dem Proje
 ```powershell
 uv sync --locked
 uv run agentsweep scan
+uv run agentsweep scan crx browser_profiles
 uv run agentsweep scan browser_profiles builds
 uv run agentsweep scan --json
 uv run agentsweep
@@ -19,14 +20,24 @@ Optional die Vorlage nach `%APPDATA%\agentsweep\config.toml` kopieren. Änderung
 - `roots` umfasst die Haupt-Repositories und ihre verknüpften Worktrees. Nur vertrauenswürdige Projektordner eintragen. Git kann die lokale Repository-Konfiguration verwenden.
 - `protected` sperrt einen Pfad samt Unterordnern und verhindert das Löschen übergeordneter Ordner.
 - `profile_dirs` ergänzt den Windows-Temp-Ordner. Nur direkte Unterordner mit bekannten Namen und Profilmerkmalen werden angeboten. Die Standardprofile von Chrome, Edge und Firefox bleiben gesperrt.
+- `max_age_days.crx` legt die Wartezeit für Installationsreste von Chromium-Erweiterungen fest. Die Vorgabe ist ein voller Tag seit Erstellung oder letzter Änderung, je nachdem, was später war.
 - `cache_dirs` kann die Standardliste unter `%LOCALAPPDATA%` ersetzen. Die Vorgaben sind `uv/cache`, `npm-cache` und `pnpm/store`. Nur vom jeweiligen Tool gemeldete Pfade innerhalb dieser Bereiche werden akzeptiert.
 - Alle Pfade als absolute lokale Windows-Pfade eintragen. Die Fristen sind volle Tage seit der letzten Aktivität. Für Projekte zählen der Git-Index und versionierte Dateien außerhalb der generierten Verzeichnisse. Ohne überprüfbaren Index bleibt das Projekt geschützt.
+
+## Temporäre Chromium-Pakete
+
+Browserstarts können bei der Installation von Erweiterungen mehrfach dieselben Downloads und entpackten Kopien hinterlassen. Die Kategorie `crx` sucht direkt in `%TEMP%` nach Dateien mit UUID und Endung `.tmp` sowie nach Installationsordnern mit dem Muster `scoped_dir<PID>_<Zahl>`. Sie erfasst nur Pakete mit CRX3-Kennung, lesbarem ZIP-Verzeichnis und Erweiterungsmanifest. Die Prüfung identifiziert das Format und prüft keine Herausgebersignatur.
+
+Ein Installationsordner muss genau ein solches Paket und `CRX_INSTALL` enthalten. Jeder entpackte Pfad muss zum Paket oder zur Chromium-Prüfdatei `_metadata/verified_contents.json` gehören. Zusätzliche Dateien, lokale Geheimnisdateien wie `.env`, Verknüpfungen und Hardlinks sperren den Eintrag. Der Scan kann die Herkunft nicht einem bestimmten Browserstart oder Agenten zuordnen. Auch normale Browser können diese temporären Dateien erzeugen.
+
+Mit `uv run agentsweep scan crx` lässt sich diese Kategorie einzeln prüfen. Bei mehr als 100 Treffern fasst die CLI die Gründe zusammen. `uv run agentsweep scan crx --json` zeigt alle Pfade. Auf der lokalen Seite gilt die Kategorieauswahl für alle Seiten. Vor dem Löschen prüft das Programm jede Auswahl erneut, benennt sie um, prüft den Inhalt und den exklusiven Dateizugriff und protokolliert das Ergebnis pro Eintrag.
 
 ## Bereinigen
 
 ```powershell
 uv run agentsweep clean worktrees deps
 uv run agentsweep clean builds browser_profiles
+uv run agentsweep clean crx
 uv run agentsweep clean docker_images docker_build_cache caches
 ```
 
@@ -37,6 +48,8 @@ Vor jedem Eingriff prüft agentsweep die Kriterien und vergleicht den Scan mit d
 Worktrees werden über Git verschoben und ohne Force entfernt. Unbekannte ignorierte Dateien, lokale Änderungen, Detached HEAD, gesperrte Worktrees und Reparse Points im Worktree verhindern die Entfernung. Verknüpfungen innerhalb normaler Ausgabeordner werden selbst entfernt, ihr Ziel bleibt erhalten. Die Prozessprüfung verwendet Programmdatei, Arbeitsverzeichnis und Befehlszeile der lesbaren Prozesse.
 
 Die Größen sind Schätzungen in dezimalen Einheiten. Mehrfach verlinkte Dateien erscheinen separat. Ein ausgewählter Worktree umfasst seine Ausgabeordner. Die Kategorien dürfen daher nicht einfach addiert werden. Bei Paket-Caches ist die angezeigte Größe der Bestand vor `uv cache prune`, `npm cache clean --force` oder `pnpm store prune`. Die Werkzeuge entscheiden, wie viel sie entfernen. Das Protokoll unter `%LOCALAPPDATA%\agentsweep\log.jsonl` enthält die Ergebnisse und die gemessene Änderung des freien Platzes auf C: in Bytes. Andere Schreibvorgänge können die Differenz beeinflussen.
+
+Die Schätzung für C: in der Fußzeile, der CLI und dem JSON-Feld `estimated_c` berücksichtigt bei npm nur den Unterordner `_cacache`. Bei uv, pnpm und Docker ist der tatsächliche Gewinn auf C: vorab unbekannt und geht mit null in die Summe ein. Die Einzelgrößen bleiben sichtbar.
 
 ## Docker Desktop
 

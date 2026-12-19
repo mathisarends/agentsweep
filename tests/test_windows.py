@@ -15,6 +15,7 @@ from agentsweep import config
 from agentsweep.adapters.windows.system import WindowsFS, extended
 from agentsweep.cli import services
 from agentsweep.config import Ages, Config
+from agentsweep.domain.models import Item, allow
 from agentsweep.web.server import create_app
 
 
@@ -231,6 +232,25 @@ def profile(project, name="browser-runtime-chrome-abcdef"):
     return p
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "browserrig-chrome-foo_1234",
+        "report-chrome-1234abcd",
+        "HeadlessChrome1234567890",
+        "vizron-chrome-1234abcd",
+    ],
+)
+def test_extra_profile_needs_markers(workspace, project, name):
+    p = project.parent / name
+    p.mkdir()
+    (missing,) = read(workspace, "browser_profiles")
+    assert not missing.verdict.allowed
+    (p / "Default/Cache").mkdir(parents=True)
+    (candidate,) = read(workspace, "browser_profiles")
+    assert candidate.verdict.allowed
+
+
 def test_active_profile_and_partial_failure(workspace, project):
     busy = profile(project)
     unused = profile(project, "playwright_chromiumdev_profile-qwerty")
@@ -262,14 +282,30 @@ def test_live_edge_profile(workspace, project):
     asyncio.run(check_edge(workspace, p))
 
 
-def test_web_ui(workspace, project):
+def test_web_ui(workspace, project, monkeypatch):
     if not Path(
         "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
     ).exists():
         pytest.skip("Microsoft Edge fehlt")
     p = profile(project)
+    crx = workspace[0].cleaners["crx"]
+    # Exercise selection across pages without writing real packages.
+    monkeypatch.setattr(
+        crx,
+        "collect",
+        lambda: [
+            Item(
+                category="crx",
+                path=str(project.parent / f"{i}.tmp"),
+                size=4096,
+                verdict=allow("Test"),
+            )
+            for i in range(101)
+        ],
+    )
     workspace[0].cleaners = {
-        "browser_profiles": workspace[0].cleaners["browser_profiles"]
+        "browser_profiles": workspace[0].cleaners["browser_profiles"],
+        "crx": crx,
     }
     asyncio.run(check_ui(workspace, p))
 
@@ -297,6 +333,16 @@ async def check_ui(workspace, p):
         await page.goto(f"http://{host}/?token=key")
         await page.wait_for_selector("#browser_profiles input:enabled")
         assert await page.locator("#clean").is_disabled()
+        await page.locator("#crx button").click()
+        assert await page.locator("#crx .entry").count() == 100
+        bulk = page.locator("#crx .row input")
+        await bulk.check()
+        await page.get_by_text("Weiter", exact=True).click()
+        assert await page.locator("#crx .entry").count() == 1
+        assert await page.locator("#crx .entry input").is_checked()
+        await bulk.uncheck()
+        assert await page.locator("#clean").is_disabled()
+        await page.locator("#crx button[aria-expanded]").click()
         await page.locator("#browser_profiles button").click()
         await page.locator(".entry input").check()
         await page.locator("#clean").click()

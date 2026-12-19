@@ -3,6 +3,7 @@ protected = []
 profile_dirs = []
 
 [max_age_days]
+crx = 1
 worktrees = 3
 deps = 7
 builds = 7

@@ -15,7 +15,12 @@ class Cleaner(Protocol):
 
 class FileSystem(Protocol):
     def check(
-        self, path: Path, roots: tuple[Path, ...], *, allow_root: bool = False
+        self,
+        path: Path,
+        roots: tuple[Path, ...],
+        *,
+        allow_root: bool = False,
+        file: bool = False,
     ) -> None: ...
     def remove(self, path: Path) -> None: ...
     def free(self) -> int: ...
