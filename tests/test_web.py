@@ -1,0 +1,160 @@
+import asyncio
+import json
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from fastapi_canon import check_app, inspect_app
+from fastapi_canon.error import Problem
+from httpx import ASGITransport, AsyncClient
+
+from agentsweep.app.services import CleanService, ScanService
+from agentsweep.domain.models import Item, protect
+from agentsweep.web.server import create_app
+
+HOST = "127.0.0.1:8000"
+TOKEN = "private-test-token"
+
+
+def client_for(app):
+    return AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://" + HOST,
+        headers={"X-Agentsweep-Token": TOKEN},
+    )
+
+
+def check_problem(response, status, code, detail):
+    assert response.status_code == status
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert TOKEN not in response.text
+    problem = Problem.model_validate(response.json())
+    assert (problem.status, problem.code, problem.detail) == (status, code, detail)
+
+
+def test_error_contracts():
+    app = create_app(Mock(), Mock(), TOKEN, HOST)
+    assert not check_app(app).issues
+    contracts = {
+        op.path: {(error.status, error.code) for error in op.errors}
+        for op in inspect_app(app).operations
+    }
+    assert contracts == {
+        "/": set(),
+        "/disk": set(),
+        "/scan": {(409, "busy")},
+        "/clean": {(409, "busy"), (400, "invalid_selection"), (400, "protected_entry")},
+    }
+
+
+def test_selection_problems(tmp_path):
+    scan = ScanService([])
+    item = Item(category="test", path="private-path", verdict=protect("private-reason"))
+    scan.items[item.id] = item
+    clean = CleanService(scan, Mock(), tmp_path / "log.jsonl")
+    app = create_app(scan, clean, TOKEN, HOST)
+
+    async def check():
+        async with app.router.lifespan_context(app), client_for(app) as client:
+            for ids in [["stale"], [item.id, item.id]]:
+                response = await client.post("/clean", json={"ids": ids})
+                check_problem(
+                    response,
+                    400,
+                    "invalid_selection",
+                    "Ungültige oder veraltete Auswahl",
+                )
+            response = await client.post("/clean", json={"ids": [item.id]})
+            check_problem(response, 400, "protected_entry", "Geschützter Eintrag")
+            assert item.path not in response.text
+            assert item.verdict.reason not in response.text
+            assert scan.items == {item.id: item}
+            assert not clean.log.exists()
+
+    asyncio.run(check())
+
+
+def test_unexpected_value_error_stays_private():
+    clean = Mock(clean=AsyncMock(side_effect=ValueError("private-error")))
+    app = create_app(Mock(), clean, TOKEN, HOST)
+
+    async def check():
+        async with client_for(app) as client:
+            response = await client.post("/clean", json={"ids": ["item"]})
+            assert response.status_code == 500
+            assert "private-error" not in response.text
+
+    asyncio.run(check())
+
+
+def test_guard_and_fastapi_errors():
+    app = create_app(Mock(), Mock(), TOKEN, HOST)
+
+    async def check():
+        async with client_for(app) as client:
+            for path in ["/docs", "/redoc", "/openapi.json"]:
+                response = await client.get(path)
+                assert response.status_code == 404
+                assert response.json() == {"detail": "Not Found"}
+            invalid = await client.post("/clean", json={"ids": []})
+            assert invalid.status_code == 422
+            assert invalid.json()["detail"][0]["loc"] == ["body", "ids"]
+            denied = await client.post(
+                "/clean", headers={"Origin": "http://evil"}, json={"ids": []}
+            )
+            assert denied.status_code == 403
+            assert not denied.content
+            client.headers.clear()
+            denied = await client.post("/scan", params={"token": TOKEN})
+            assert denied.status_code == 403
+            assert not denied.content
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_busy_until_scan_ends(cancel):
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    scan = Mock(items={"partial": object()})
+    clean = Mock(clean=AsyncMock(return_value={"results": []}))
+
+    async def stream():
+        yield "first", []
+        started.set()
+        await finish.wait()
+        yield "last", []
+
+    scan.scan = stream
+    app = create_app(scan, clean, TOKEN, HOST)
+
+    async def check():
+        async with client_for(app) as client, asyncio.timeout(5):
+            task = asyncio.create_task(client.post("/scan"))
+            await started.wait()
+            for path in ["/scan", "/clean"]:
+                response = await client.post(path, json={"ids": ["item"]})
+                check_problem(response, 409, "busy", "Beschäftigt")
+            clean.clean.assert_not_awaited()
+            if cancel:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                assert scan.items == {}
+            else:
+                finish.set()
+                response = await task
+                assert response.headers["content-type"] == "application/x-ndjson"
+                assert response.text.endswith("\n")
+                assert [json.loads(line) for line in response.text.splitlines()] == [
+                    {"category": "first", "items": []},
+                    {"category": "last", "items": []},
+                ]
+                assert "partial" in scan.items
+            assert (
+                await client.post("/clean", json={"ids": ["item"]})
+            ).status_code == 200
+            clean.clean.assert_awaited_once_with(["item"])
+
+    asyncio.run(check())

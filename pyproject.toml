@@ -3,7 +3,13 @@ name = "agentsweep"
 version = "0.1.0"
 description = "Lokale Speicherbereinigung für Windows"
 requires-python = ">=3.13,<3.14"
-dependencies = ["fastapi>=0.115", "uvicorn>=0.34", "pydantic>=2.10,<3", "psutil>=6.1"]
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+    "pydantic>=2.10,<3",
+    "psutil>=6.1",
+    "fastapi-canon>=0.50.0,<0.51",
+]
 
 [project.scripts]
 agentsweep = "agentsweep.cli:main"
