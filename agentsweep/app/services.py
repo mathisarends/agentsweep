@@ -8,6 +8,16 @@ from agentsweep.domain.snapshot import Snapshot, snapshot
 from agentsweep.ports.interfaces import Cleaner, FileSystem
 
 
+class InvalidSelection(ValueError):
+    def __init__(self):
+        super().__init__("Ungültige oder veraltete Auswahl")
+
+
+class ProtectedEntry(ValueError):
+    def __init__(self):
+        super().__init__("Geschützter Eintrag")
+
+
 class ScanService:
     def __init__(self, cleaners: list[Cleaner]):
         self.cleaners = {c.id: c for c in cleaners}
@@ -65,17 +75,17 @@ class CleanService:
             or len(ids) != len(set(ids))
             or not set(ids) <= self.scan.items.keys()
         ):
-            raise ValueError("Ungültige oder veraltete Auswahl")
+            raise InvalidSelection
         selected = [self.scan.items[k] for k in ids]
         if not all(i.verdict.allowed for i in selected):
-            raise ValueError("Geschützter Eintrag")
+            raise ProtectedEntry
         self.scan.items = {}
         results = []
         self.log.parent.mkdir(exist_ok=True, parents=True)
         start = self.fs.free()
         with self.log.open("a", encoding="utf-8") as log:
             for item in unique(selected):
-                cleaner = self.scan.cleaners[item.category]
+                cleaner: Cleaner = self.scan.cleaners[item.category]
                 before = self.fs.free()
                 try:
                     verdict = await cleaner.verify(item)

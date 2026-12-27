@@ -8,9 +8,17 @@ from pathlib import Path
 from threading import Timer
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
+from fastapi_canon import Composition, Error, ErrorOptions, Feature, Router
 from pydantic import BaseModel, ConfigDict, Field
+
+from agentsweep.app.services import (
+    CleanService,
+    InvalidSelection,
+    ProtectedEntry,
+    ScanService,
+)
 
 
 class Selection(BaseModel):
@@ -18,9 +26,87 @@ class Selection(BaseModel):
     ids: list[str] = Field(min_length=1)
 
 
+class Busy(Exception):
+    pass
+
+
+busy = Error(error=Busy, status=409, code="busy", detail="Beschäftigt")
+invalid_selection = Error(
+    error=InvalidSelection,
+    status=400,
+    code="invalid_selection",
+    detail=str(InvalidSelection()),
+)
+protected_entry = Error(
+    error=ProtectedEntry,
+    status=400,
+    code="protected_entry",
+    detail=str(ProtectedEntry()),
+)
+router = Router()
+
+
+@router.get("/", response_class=HTMLResponse)
+async def index():
+    return HTMLResponse(Path(__file__).with_name("index.html").read_text("utf-8"))
+
+
+@router.get("/disk")
+async def disk(request: Request):
+    clean: CleanService = request.app.state.clean
+    scan: ScanService = request.app.state.scan
+    return {
+        "free": clean.fs.free(),
+        "total": shutil.disk_usage("C:/").total,
+        "categories": list(scan.cleaners),
+    }
+
+
+@router.post("/scan", response_class=StreamingResponse, raises=[busy])
+async def start(request: Request):
+    lock: asyncio.Lock = request.app.state.lock
+    scan: ScanService = request.app.state.scan
+    if lock.locked():
+        raise Busy
+    await lock.acquire()
+
+    async def stream():
+        complete = False
+        try:
+            async for category, items in scan.scan():
+                yield (
+                    json.dumps(
+                        {
+                            "category": category,
+                            "items": [i.model_dump(mode="json") for i in items],
+                        }
+                    )
+                    + "\n"
+                )
+            complete = True
+        finally:
+            if not complete:
+                scan.items = {}
+            lock.release()
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
+@router.post("/clean", raises=[busy, invalid_selection, protected_entry])
+async def clean_items(request: Request, body: Selection):
+    lock: asyncio.Lock = request.app.state.lock
+    clean: CleanService = request.app.state.clean
+    if lock.locked():
+        raise Busy
+    async with lock:
+        return await clean.clean(body.ids)
+
+
 def create_app(scan, clean, token, host):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    lock = asyncio.Lock()
+    app.state.lock = asyncio.Lock()
+    app.state.scan = scan
+    app.state.clean = clean
     origin = "http://" + host
 
     @app.middleware("http")
@@ -48,56 +134,14 @@ def create_app(scan, clean, token, host):
         )
         return response
 
-    @app.get("/")
-    async def index():
-        return HTMLResponse(Path(__file__).with_name("index.html").read_text("utf-8"))
-
-    @app.get("/disk")
-    async def disk():
-        return {
-            "free": clean.fs.free(),
-            "total": shutil.disk_usage("C:/").total,
-            "categories": list(scan.cleaners),
-        }
-
-    @app.post("/scan")
-    async def start():
-        if lock.locked():
-            raise HTTPException(409, "Beschäftigt")
-        await lock.acquire()
-
-        async def stream():
-            complete = False
-            try:
-                async for category, items in scan.scan():
-                    yield (
-                        json.dumps(
-                            {
-                                "category": category,
-                                "items": [i.model_dump(mode="json") for i in items],
-                            }
-                        )
-                        + "\n"
-                    )
-                complete = True
-            finally:
-                if not complete:
-                    scan.items = {}
-                lock.release()
-
-        return StreamingResponse(stream(), media_type="application/x-ndjson")
-
-    @app.post("/clean")
-    async def clean_items(body: Selection):
-        if lock.locked():
-            raise HTTPException(409, "Beschäftigt")
-        async with lock:
-            try:
-                return await clean.clean(body.ids)
-            except ValueError as exc:
-                raise HTTPException(400, str(exc)) from exc
-
-    return app
+    return Composition(
+        features=[Feature(name="agentsweep", routers=[router])],
+        errors=ErrorOptions(
+            include_validation_errors=False,
+            include_http_exceptions=False,
+            include_unhandled_errors=False,
+        ),
+    ).build(app)
 
 
 def serve(scan, clean):

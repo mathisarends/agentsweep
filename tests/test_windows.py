@@ -6,7 +6,9 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
+import psutil
 import pytest
 from httpx import ASGITransport, AsyncClient
 from playwright.async_api import async_playwright
@@ -232,6 +234,28 @@ def profile(project, name="browser-runtime-chrome-abcdef"):
     return p
 
 
+@pytest.fixture
+def profile_processes(monkeypatch):
+    # An unrelated, unreadable browser would protect every temporary test profile.
+    processes = []
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter(processes))
+    return processes
+
+
+def test_unreadable_browser_protects_profile(workspace, project, profile_processes):
+    profile(project)
+    browser = Mock()
+    browser.name.return_value = "msedge.exe"
+    browser.exe.return_value = "msedge.exe"
+    browser.cwd.return_value = ""
+    browser.cmdline.side_effect = psutil.AccessDenied()
+    profile_processes.append(browser)
+    (item,) = read(workspace, "browser_profiles")
+    assert not item.verdict.allowed
+    assert item.verdict.reason == "Profil wird von einem Prozess verwendet"
+
+
+@pytest.mark.usefixtures("profile_processes")
 @pytest.mark.parametrize(
     "name",
     [
@@ -251,7 +275,7 @@ def test_extra_profile_needs_markers(workspace, project, name):
     assert candidate.verdict.allowed
 
 
-def test_active_profile_and_partial_failure(workspace, project):
+def test_active_profile_and_partial_failure(workspace, project, profile_processes):
     busy = profile(project)
     unused = profile(project, "playwright_chromiumdev_profile-qwerty")
     items = read(workspace, "browser_profiles")
@@ -265,6 +289,7 @@ def test_active_profile_and_partial_failure(workspace, project):
         ]
     )
     try:
+        profile_processes.append(psutil.Process(proc.pid))
         results = remove(workspace, *sorted(items, key=lambda i: i.path))
         assert [r.success for r in results] == [False, True], results
         assert busy.exists() and not unused.exists()
@@ -282,6 +307,7 @@ def test_live_edge_profile(workspace, project):
     asyncio.run(check_edge(workspace, p))
 
 
+@pytest.mark.usefixtures("profile_processes")
 def test_web_ui(workspace, project, monkeypatch):
     if not Path(
         "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
@@ -380,6 +406,7 @@ async def check_edge(workspace, p):
             await context.close()
 
 
+@pytest.mark.usefixtures("profile_processes")
 def test_web(workspace, project):
     profile(project)
     workspace[0].cleaners = {
