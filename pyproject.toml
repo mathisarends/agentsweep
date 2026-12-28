@@ -8,7 +8,7 @@ dependencies = [
     "uvicorn>=0.34",
     "pydantic>=2.10,<3",
     "psutil>=6.1",
-    "fastapi-canon>=0.50.0,<0.51",
+    "fastapi-canon>=0.51.0,<0.52",
 ]
 
 [project.scripts]
