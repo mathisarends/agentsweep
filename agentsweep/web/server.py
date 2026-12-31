@@ -10,7 +10,8 @@ from threading import Timer
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
-from fastapi_canon import Composition, Error, ErrorOptions, Feature, Router
+from fastapi_canon import Application, Error, ErrorOptions, Feature, Router
+from fastapi_canon.error import Conflict
 from pydantic import BaseModel, ConfigDict, Field
 
 from agentsweep.app.services import (
@@ -30,7 +31,7 @@ class Busy(Exception):
     pass
 
 
-busy = Error(error=Busy, status=409, code="busy", detail="Beschäftigt")
+busy = Conflict(Busy, detail="Beschäftigt")
 invalid_selection = Error(
     error=InvalidSelection,
     status=400,
@@ -102,15 +103,17 @@ async def clean_items(request: Request, body: Selection):
         return await clean.clean(body.ids)
 
 
-def create_app(scan, clean, token, host):
+web = Feature(name="agentsweep", routers=[router])
+
+
+def _build_app(*, token: str | None = None, host: str | None = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.lock = asyncio.Lock()
-    app.state.scan = scan
-    app.state.clean = clean
-    origin = "http://" + host
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        # Composition checks build without a local server session.
+        if not host or not token:
+            return Response(status_code=403)
         headers = request.headers
         supplied = (
             request.query_params.get("token", "")
@@ -119,7 +122,7 @@ def create_app(scan, clean, token, host):
         )
         if (
             headers.getlist("host") != [host]
-            or headers.getlist("origin") not in ([], [origin])
+            or headers.getlist("origin") not in ([], ["http://" + host])
             or not secrets.compare_digest(supplied.encode(), token.encode())
         ):
             return Response(status_code=403)
@@ -134,14 +137,22 @@ def create_app(scan, clean, token, host):
         )
         return response
 
-    return Composition(
-        features=[Feature(name="agentsweep", routers=[router])],
+    return Application(
+        features=[web],
         errors=ErrorOptions(
             include_validation_errors=False,
             include_http_exceptions=False,
             include_unhandled_errors=False,
         ),
     ).build(app)
+
+
+def create_app(scan, clean, token, host):
+    app = _build_app(token=token, host=host)
+    app.state.lock = asyncio.Lock()
+    app.state.scan = scan
+    app.state.clean = clean
+    return app
 
 
 def serve(scan, clean):

@@ -7,9 +7,9 @@ from fastapi_canon import check_app, inspect_app
 from fastapi_canon.error import Problem
 from httpx import ASGITransport, AsyncClient
 
-from agentsweep.app.services import CleanService, ScanService
+from agentsweep.app.services import CleanService, InvalidSelection, ScanService
 from agentsweep.domain.models import Item, protect
-from agentsweep.web.server import create_app
+from agentsweep.web.server import _build_app, create_app
 
 HOST = "127.0.0.1:8000"
 TOKEN = "private-test-token"
@@ -88,6 +88,32 @@ def test_unexpected_value_error_stays_private():
     asyncio.run(check())
 
 
+def test_clean_error_is_not_public_on_disk():
+    clean = Mock()
+    clean.fs.free.side_effect = InvalidSelection()
+    app = create_app(Mock(), clean, TOKEN, HOST)
+
+    async def check():
+        async with client_for(app) as client:
+            response = await client.get("/disk")
+            assert response.status_code == 500
+            assert "invalid_selection" not in response.text
+            assert str(InvalidSelection()) not in response.text
+
+    asyncio.run(check())
+
+
+def test_composition_target_denies_requests_without_a_session():
+    async def check():
+        async with client_for(_build_app()) as client:
+            for path in ["/?token=" + TOKEN, "/disk", "/openapi.json"]:
+                response = await client.get(path)
+                assert response.status_code == 403
+                assert not response.content
+
+    asyncio.run(check())
+
+
 def test_guard_and_fastapi_errors():
     app = create_app(Mock(), Mock(), TOKEN, HOST)
 
@@ -106,6 +132,9 @@ def test_guard_and_fastapi_errors():
             assert denied.status_code == 403
             assert not denied.content
             client.headers.clear()
+            denied = await client.post("/clean", content=b"{")
+            assert denied.status_code == 403
+            assert not denied.content
             denied = await client.post("/scan", params={"token": TOKEN})
             assert denied.status_code == 403
             assert not denied.content
