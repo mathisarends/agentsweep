@@ -25,7 +25,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "fastapi-canon", specifier = ">=0.54.0,<0.55" },
+    { name = "fastapi-canon", specifier = ">=0.55.0,<0.56" },
     { name = "psutil", specifier = ">=6.1" },
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "uvicorn", specifier = ">=0.34" },
@@ -126,7 +126,7 @@ wheels = [
 
 [[package]]
 name = "fastapi-canon"
-version = "0.54.0"
+version = "0.55.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "dishka" },
@@ -136,9 +136,9 @@ dependencies = [
     { name = "structlog" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e3/43/f12ddaf9e42c6243621649cc3ed980832fe79d15d132523245cbb4c8f957/fastapi_canon-0.54.0.tar.gz", hash = "sha256:dc452a17d27bd70bce30adcc3b6bd9bb1c377ac5b30549f4de7793b281f1ebc9", size = 627179, upload-time = "2026-12-31T09:43:40.67Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/66/f5/b2b88a4e1d857569cd5c6db104d8e5ffdca1c0f6a9f746ac9a50624db2df/fastapi_canon-0.55.0.tar.gz", hash = "sha256:9c1c45cbbd47d643c84b285c425a2f62121ce466f84df837dd9c97323e7264f5", size = 645984, upload-time = "2026-12-31T13:18:29.702Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/06/96/a6c4f4d260ece733d26e7d50d9be402a6e8ff63b301e42228e7166fe0702/fastapi_canon-0.54.0-py3-none-any.whl", hash = "sha256:07a0b2e019783faa65cb9da86a09169cd44f1e3247d782593651c8b7f598e50f", size = 797939, upload-time = "2026-12-31T09:43:39.255Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/d9/409f5eff7457fa0270b498b93cfeec1142ee0058485453f72e09a3e3824f/fastapi_canon-0.55.0-py3-none-any.whl", hash = "sha256:81658c91309716751ac8cb72aa3a3e3b37abbe24fdd47f9989421aeeb268d025", size = 822798, upload-time = "2026-12-31T13:18:28.106Z" },
 ]
 
 [[package]]
