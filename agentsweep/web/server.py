@@ -10,61 +10,34 @@ from threading import Timer
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
-from fastapi_canon import Application, Error, ErrorOptions, Feature, Router
-from fastapi_canon.error import Conflict
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi_canon import Application, ErrorOptions, Feature, Router
 
-from agentsweep.app.services import (
-    CleanService,
-    InvalidSelection,
-    ProtectedEntry,
-    ScanService,
-)
+from agentsweep.app.services import CleanService, ScanService
+from agentsweep.domain.models import Report
+from agentsweep.web.errors import Busy, busy, invalid_selection, protected_entry
+from agentsweep.web.schemas import Disk, Selection
 
-
-class Selection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    ids: list[str] = Field(min_length=1)
-
-
-class Busy(Exception):
-    pass
-
-
-busy = Conflict(Busy, detail="Beschäftigt")
-invalid_selection = Error(
-    error=InvalidSelection,
-    status=400,
-    code="invalid_selection",
-    detail=str(InvalidSelection()),
-)
-protected_entry = Error(
-    error=ProtectedEntry,
-    status=400,
-    code="protected_entry",
-    detail=str(ProtectedEntry()),
-)
 router = Router()
 
 
 @router.get("/", response_class=HTMLResponse)
-async def index():
+async def index() -> HTMLResponse:
     return HTMLResponse(Path(__file__).with_name("index.html").read_text("utf-8"))
 
 
 @router.get("/disk")
-async def disk(request: Request):
+async def disk(request: Request) -> Disk:
     clean: CleanService = request.app.state.clean
     scan: ScanService = request.app.state.scan
-    return {
-        "free": clean.fs.free(),
-        "total": shutil.disk_usage("C:/").total,
-        "categories": list(scan.cleaners),
-    }
+    return Disk(
+        free=clean.fs.free(),
+        total=shutil.disk_usage("C:/").total,
+        categories=list(scan.cleaners),
+    )
 
 
 @router.post("/scan", response_class=StreamingResponse, raises=[busy])
-async def start(request: Request):
+async def start(request: Request) -> StreamingResponse:
     lock: asyncio.Lock = request.app.state.lock
     scan: ScanService = request.app.state.scan
     if lock.locked():
@@ -94,7 +67,7 @@ async def start(request: Request):
 
 
 @router.post("/clean", raises=[busy, invalid_selection, protected_entry])
-async def clean_items(request: Request, body: Selection):
+async def clean_items(request: Request, body: Selection) -> Report:
     lock: asyncio.Lock = request.app.state.lock
     clean: CleanService = request.app.state.clean
     if lock.locked():
@@ -103,7 +76,7 @@ async def clean_items(request: Request, body: Selection):
         return await clean.clean(body.ids)
 
 
-web = Feature(name="agentsweep", routers=[router])
+feature = Feature(name="agentsweep", routers=[router])
 
 
 def _build_app(*, token: str | None = None, host: str | None = None) -> FastAPI:
@@ -138,7 +111,7 @@ def _build_app(*, token: str | None = None, host: str | None = None) -> FastAPI:
         return response
 
     return Application(
-        features=[web],
+        features=[feature],
         errors=ErrorOptions(
             include_validation_errors=False,
             include_http_exceptions=False,

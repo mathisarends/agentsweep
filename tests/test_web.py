@@ -8,7 +8,7 @@ from fastapi_canon.error import Problem
 from httpx import ASGITransport, AsyncClient
 
 from agentsweep.app.services import CleanService, InvalidSelection, ScanService
-from agentsweep.domain.models import Item, protect
+from agentsweep.domain.models import Item, Report, protect
 from agentsweep.web.server import _build_app, create_app
 
 HOST = "127.0.0.1:8000"
@@ -103,6 +103,21 @@ def test_clean_error_is_not_public_on_disk():
     asyncio.run(check())
 
 
+def test_disk_response(monkeypatch):
+    monkeypatch.setattr("shutil.disk_usage", lambda path: Mock(total=10))
+    clean = Mock()
+    clean.fs.free.return_value = 5
+    app = create_app(Mock(cleaners={"crx": Mock()}), clean, TOKEN, HOST)
+
+    async def check():
+        async with client_for(app) as client:
+            response = await client.get("/disk")
+            assert response.status_code == 200
+            assert response.json() == {"free": 5, "total": 10, "categories": ["crx"]}
+
+    asyncio.run(check())
+
+
 def test_composition_target_denies_requests_without_a_session():
     async def check():
         async with client_for(_build_app()) as client:
@@ -147,7 +162,8 @@ def test_busy_until_scan_ends(cancel):
     started = asyncio.Event()
     finish = asyncio.Event()
     scan = Mock(items={"partial": object()})
-    clean = Mock(clean=AsyncMock(return_value={"results": []}))
+    report = Report(results=[], gained=0, free=5)
+    clean = Mock(clean=AsyncMock(return_value=report))
 
     async def stream():
         yield "first", []
@@ -181,9 +197,9 @@ def test_busy_until_scan_ends(cancel):
                     {"category": "last", "items": []},
                 ]
                 assert "partial" in scan.items
-            assert (
-                await client.post("/clean", json={"ids": ["item"]})
-            ).status_code == 200
+            response = await client.post("/clean", json={"ids": ["item"]})
+            assert response.status_code == 200
+            assert response.json() == {"results": [], "gained": 0, "free": 5}
             clean.clean.assert_awaited_once_with(["item"])
 
     asyncio.run(check())

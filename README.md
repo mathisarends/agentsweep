@@ -62,6 +62,7 @@ Die virtuelle Festplatte gibt nach einer Bereinigung möglicherweise keinen Plat
 ```powershell
 uv run fastapi-canon check composition
 uv run fastapi-canon check errors
+uv run fastapi-canon check structure --require-complete
 uv run pytest -q
 uv run ruff check
 uv run ruff format --check
