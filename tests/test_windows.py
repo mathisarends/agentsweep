@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -106,6 +107,78 @@ def test_remove_worktree_keeps_unmerged_branch(workspace, project):
     assert outcome.success, outcome
     assert not w.exists()
     assert git(project, "rev-parse", "topic") == head
+
+
+def publish(p, name="main"):
+    git(p, "update-ref", "refs/remotes/origin/" + name, "main")
+
+
+def branches(p):
+    return git(p, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+
+
+def test_merged_worktree_takes_its_branch_along(workspace, project):
+    w = worktree(project)
+    git(w, "commit", "--allow-empty", "-m", "work")
+    publish(project)
+    (item,) = read(workspace, "worktrees")
+    assert "Branch bleibt erhalten" in item.verdict.reason
+    git(project, "merge", "--no-ff", "-m", "merge", "topic")
+    publish(project)
+    (outcome,) = remove(workspace, item)
+    assert not outcome.success, outcome
+    assert w.exists()
+    (item,) = read(workspace, "worktrees")
+    assert "in origin/main enthalten" in item.verdict.reason
+    (outcome,) = remove(workspace, item)
+    assert outcome.success and "Branch topic" in outcome.reason, outcome
+    assert not w.exists()
+    assert branches(project) == ["main"]
+
+
+def test_only_merged_unused_branches_are_removed(workspace, project):
+    w = worktree(project)
+    git(w, "commit", "--allow-empty", "-m", "work")
+    git(project, "branch", "open", "topic")
+    git(project, "branch", "done")
+    assert read(workspace, "branches") == []
+    publish(project)
+    git(project, "pack-refs", "--all")
+    loose_refs_of_origin = project / ".git/refs/remotes"
+    shutil.rmtree(loose_refs_of_origin)
+    found = {i.path.rpartition(" · ")[2]: i for i in read(workspace, "branches")}
+    assert {name: i.verdict.allowed for name, i in found.items()} == {
+        "done": True,
+        "open": False,
+        "topic": False,
+    }
+    assert str(w) in found["topic"].verdict.reason
+    with pytest.raises(ValueError):
+        remove(workspace, found["open"])
+    found = {i.path.rpartition(" · ")[2]: i for i in read(workspace, "branches")}
+    git(project, "branch", "-f", "done", "open")
+    (outcome,) = remove(workspace, found["done"])
+    assert not outcome.success, outcome
+    git(project, "branch", "-f", "done", "main")
+    (done,) = [i for i in read(workspace, "branches") if i.verdict.allowed]
+    (outcome,) = remove(workspace, done)
+    assert outcome.success, outcome
+    assert branches(project) == ["main", "open", "topic"]
+
+
+def test_default_branch_follows_origin_head(workspace, project):
+    git(project, "branch", "trunk")
+    git(project, "branch", "done")
+    publish(project)
+    publish(project, "trunk")
+    git(
+        project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"
+    )
+    found = {i.path.rpartition(" · ")[2]: i for i in read(workspace, "branches")}
+    assert {name: i.verdict.allowed for name, i in found.items()} == {
+        "done": True,
+        "main": False,
+    }
 
 
 def test_changed_after_scan(workspace, project):

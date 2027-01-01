@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get("token");
 const labels = {
   worktrees: "Git-Worktrees",
+  branches: "Git-Branches",
   deps: "Projektabhängigkeiten",
   builds: "Build-Ordner",
   browser_profiles: "Browserprofile",
@@ -360,6 +361,7 @@ function review() {
   }
   $("warning").textContent = "Gelöschte Dateien landen nicht im Papierkorb." +
     (items.some((i) => i.category === "worktrees") ? " Worktrees werden mit allen Unterordnern entfernt." : "") +
+    (items.some((i) => i.category === "branches") ? " Branches werden nur lokal gelöscht." : "") +
     (items.some((i) => i.category === "docker_images") ? " Lokale Docker-Images können unwiederbringlich verloren gehen." : "");
   $("dialog").showModal();
 }

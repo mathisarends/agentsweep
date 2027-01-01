@@ -105,6 +105,13 @@ def _discover(cfg: Config) -> Iterator[Path]:
                 continue
 
 
+_ORIGIN = "refs/remotes/origin/"
+
+
+def delete_branch(cmd: CommandRunner, repo: Path, ref: str) -> None:
+    git(cmd, repo, "branch", "-D", "--", ref.removeprefix("refs/heads/"))
+
+
 def git(cmd: CommandRunner, repo: Path, *args: str, ok=(0,)) -> str:
     return cmd.run(
         "git",
@@ -119,6 +126,46 @@ def git(cmd: CommandRunner, repo: Path, *args: str, ok=(0,)) -> str:
         *args,
         ok=ok,
     )
+
+
+def merged(cmd: CommandRunner, repo: Path) -> tuple[str, frozenset[str]]:
+    return shared((merged, cmd, repo), lambda: _merged(cmd, repo))
+
+
+def _merged(cmd: CommandRunner, repo: Path) -> tuple[str, frozenset[str]]:
+    head = _ORIGIN + "HEAD"
+    usual_defaults = (_ORIGIN + "main", _ORIGIN + "master")
+    found = git(
+        cmd,
+        repo,
+        "for-each-ref",
+        "--format=%(refname) %(symref)",
+        head,
+        *usual_defaults,
+    )
+    refs = {}
+    for line in found.splitlines():
+        name, _, link = line.partition(" ")
+        refs[name] = link
+    default_without_head = next((ref for ref in usual_defaults if ref in refs), "")
+    target = refs.get(head) or default_without_head
+    if not target.startswith(_ORIGIN):
+        return "", frozenset()
+    names = git(
+        cmd,
+        repo,
+        "for-each-ref",
+        "--merged",
+        target,
+        "--format=%(refname)",
+        "refs/heads",
+    )
+    local_default = local(target)
+    return target, frozenset(names.split()) - {local_default}
+
+
+def local(target: str) -> str:
+    return "refs/heads/" + target.removeprefix(_ORIGIN)
 
 
 def _repo_for(p, roots):
@@ -309,7 +356,7 @@ class Folder(Base):
             raise FileExistsError(f"Ziel existiert bereits: {tmp}")
         os.rename(extended(p), extended(tmp))
 
-    def dispose(self, tmp, item):
+    def dispose(self, tmp, item) -> str | None:
         self.fs.remove(tmp)
 
     def execute(self, item):
@@ -322,7 +369,7 @@ class Folder(Base):
             tree = measure(tmp, worktree=self.id == "worktrees")
             if not item.fingerprint.startswith(tree.fingerprint) or tree.risk:
                 raise ValueError("Ordner beim Umbenennen verändert")
-            self.dispose(tmp, item)
+            reason = self.dispose(tmp, item)
         except Exception as exc:
             if tmp.exists():
                 try:
@@ -332,4 +379,4 @@ class Folder(Base):
                         f"{exc}. Wiederherstellung fehlgeschlagen, siehe {tmp} ({rollback})"
                     ) from exc
             raise
-        return result(item, True, "Entfernt")
+        return result(item, True, reason or "Entfernt")
