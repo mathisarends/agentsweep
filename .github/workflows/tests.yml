@@ -15,7 +15,8 @@ concurrency:
 jobs:
   quality:
     name: Smelt, Ruff and FastAPI Canon
-    runs-on: ubuntu-latest
+    # FastAPI Canon resolves the _winapi calls only on Windows.
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
         with:
@@ -45,5 +46,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run --no-sync playwright install --with-deps chromium
+      # The Windows runner already has Microsoft Edge.
+      - if: runner.os != 'Windows'
+        run: uv run --no-sync playwright install --with-deps chromium
       - run: uv run --no-sync pytest -q -rs
