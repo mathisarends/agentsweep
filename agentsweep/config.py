@@ -67,16 +67,15 @@ class Config(Model):
                 raise ValueError(
                     "Konfiguration wurde extern geändert. Bitte neu starten."
                 )
+        old, new = previous.model_dump(), self.model_dump()
         for key in ("roots", "protected"):
-            if getattr(self, key) != getattr(previous, key) or (
-                key == "roots" and key not in doc
-            ):
-                doc[key] = [str(p) for p in getattr(self, key)]
-        if self.max_age_days != previous.max_age_days:
+            if new[key] != old[key] or (key == "roots" and key not in doc):
+                doc[key] = [str(p) for p in new[key]]
+        if new["max_age_days"] != old["max_age_days"]:
             if "max_age_days" not in doc:
                 doc["max_age_days"] = tomlkit.table()
-            for category, days in self.max_age_days.model_dump().items():
-                if days != getattr(previous.max_age_days, category):
+            for category, days in new["max_age_days"].items():
+                if days != old["max_age_days"][category]:
                     doc["max_age_days"][category] = days
         if Config.model_validate(doc.unwrap()) != self:
             raise ValueError("Die Einstellungen konnten nicht übernommen werden.")

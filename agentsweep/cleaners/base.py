@@ -1,6 +1,7 @@
 import asyncio
 import os
 import stat
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -8,7 +9,7 @@ from uuid import uuid4
 from agentsweep.adapters.system import extended, linked, measure, mount_points, plain
 from agentsweep.config import BROWSER_ROOTS, Config
 from agentsweep.domain.models import Item, allow, now, protect, result
-from agentsweep.domain.snapshot import check_cancelled, during_scan
+from agentsweep.domain.snapshot import check_cancelled, shared
 from agentsweep.ports.interfaces import CommandRunner, FileSystem, ProcessTable
 
 OUTPUTS = {".venv", "node_modules", ".next", "dist", "target"}
@@ -61,12 +62,11 @@ def generated(path):
     return False
 
 
-@during_scan
-def discover(cfg):
-    return tuple(_discover(cfg))
+def discover(cfg: Config) -> tuple[Path, ...]:
+    return shared((discover, cfg), lambda: tuple(_discover(cfg)))
 
 
-def _discover(cfg):
+def _discover(cfg: Config) -> Iterator[Path]:
     """Walk only project trees. Never enter generated content or a reparse point."""
     seen = set()
     mounts = mount_points()
@@ -105,7 +105,7 @@ def _discover(cfg):
                 continue
 
 
-def git(cmd, repo, *args, ok=(0,)):
+def git(cmd: CommandRunner, repo: Path, *args: str, ok=(0,)) -> str:
     return cmd.run(
         "git",
         "-c",
@@ -130,8 +130,11 @@ def repo_for(p, roots):
             return parent
 
 
-@during_scan
-def activity(cmd, repo, roots):
+def activity(cmd: CommandRunner, repo: Path, roots: tuple[Path, ...]) -> datetime:
+    return shared((activity, cmd, repo, roots), lambda: _activity(cmd, repo, roots))
+
+
+def _activity(cmd: CommandRunner, repo: Path, roots: tuple[Path, ...]) -> datetime:
     index = Path(
         git(
             cmd, repo, "rev-parse", "--path-format=absolute", "--git-path", "index"
@@ -176,7 +179,10 @@ class Base:
     def __init__(
         self, cfg: Config, fs: FileSystem, processes: ProcessTable, cmd: CommandRunner
     ):
-        self.cfg, self.fs, self.processes, self.cmd = cfg, fs, processes, cmd
+        self.cfg = cfg
+        self.fs = fs
+        self.processes = processes
+        self.cmd = cmd
 
     def error(self, path, exc):
         return Item(

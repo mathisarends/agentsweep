@@ -18,7 +18,7 @@ from agentsweep import config
 from agentsweep.adapters.system import extended, linked, plain
 from agentsweep.adapters.windows.system import check_unused
 from agentsweep.domain.models import Item, allow, protect, result
-from agentsweep.domain.snapshot import check_cancelled, snapshot
+from agentsweep.domain.snapshot import check_cancelled, shared
 
 from .base import Base, old_enough
 
@@ -92,16 +92,10 @@ def package(path, info):
             raise ValueError("Unvollständiges CRX-Paket")
         stream.seek(length + 12 + offset)
         key = hashlib.sha256(header + stream.read(size)).hexdigest()
-        cache = snapshot.get()
-        names = (
-            cache.read((catalog, key), lambda: catalog(stream))
-            if cache
-            else catalog(stream)
-        )
-        return key, names
+        return key, shared((catalog, key), lambda: catalog(stream))
 
 
-def children(path):
+def children(path: Path) -> list[str]:
     with os.scandir(extended(path)) as entries:
         return sorted(e.name for e in entries)
 

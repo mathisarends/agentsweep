@@ -148,9 +148,7 @@ def test_recent_uses_latest_complete_records(tmp_path):
         for i in range(120):
             file.write(json.dumps(record | {"path": str(i)}).encode() + b"\n")
         file.write(b'null\n{"result":\n')
-    assert [r["path"] for r in server.recent(log)] == [
-        str(i) for i in range(119, 19, -1)
-    ]
+    assert [r.path for r in server.recent(log)] == [str(i) for i in range(119, 19, -1)]
 
 
 class WaitingCleaner:
