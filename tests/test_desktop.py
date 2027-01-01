@@ -16,25 +16,33 @@ from httpx import ASGITransport, AsyncClient
 from agentsweep import config
 from agentsweep.adapters import system
 from agentsweep.adapters.system import LocalFS
-from agentsweep.app.services import CleanService, ScanService
+from agentsweep.app import create_app
 from agentsweep.cleaners.base import discover
 from agentsweep.cli import CATEGORIES, services
 from agentsweep.config import Config
 from agentsweep.domain.models import Item, allow
 from agentsweep.domain.snapshot import Snapshot, check_cancelled, snapshot
+from agentsweep.features.cleanup.application import CleanService, ScanService
+from agentsweep.features.session.domain import Session
+from agentsweep.features.settings.application import FolderPicker
 from agentsweep.paths import VOLUME
-from agentsweep.web import server
+from agentsweep.server import local_server
 
 HOST = "127.0.0.1:8000"
 TOKEN = "fixture"
 HEADERS = {"x-agentsweep-token": TOKEN}
+ASSETS = {
+    "/app.css": "text/css",
+    "/app.js": "application/javascript",
+    "/mark.svg": "image/svg+xml",
+    "/inter.woff2": "font/woff2",
+}
 
 
 @pytest.fixture
 def settings(tmp_path, monkeypatch):
     cfg_path = tmp_path / "conf/config.toml"
     monkeypatch.setattr(config, "CONFIG", cfg_path)
-    monkeypatch.setattr(server, "CONFIG", cfg_path)
     cfg_path.parent.mkdir()
     cfg_path.write_text(
         "# behalten\nroots = []\nprofile_dirs = ["
@@ -46,16 +54,13 @@ def settings(tmp_path, monkeypatch):
 
 
 def client_for(cfg, tmp_path):
-    scan, clean = services(cfg)
-    clean.log = tmp_path / "test.jsonl"
-    app = server.create_app(
-        scan,
-        clean,
-        token=TOKEN,
-        host=HOST,
-        cfg=cfg,
-        pick_folder=lambda: str(tmp_path),
-    )
+    def build(cfg):
+        scan, clean = services(cfg)
+        clean.log = tmp_path / "test.jsonl"
+        return scan, clean
+
+    picker = FolderPicker(lambda: str(tmp_path))
+    app = create_app(Session(TOKEN), cfg, folder_picker=picker, build=build)
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://" + HOST)
 
 
@@ -75,7 +80,7 @@ async def test_assets_and_local_endpoints(settings, tmp_path):
             assert (await client.get("/" + endpoint)).status_code == 403
         for endpoint in ("settings", "folder"):
             assert (await client.post("/" + endpoint, json={})).status_code == 403
-        for path, mime in server.ASSETS.items():
+        for path, mime in ASSETS.items():
             response = await client.get(path)
             assert response.status_code == 200 and response.content
             assert response.headers["content-type"].startswith(mime)
@@ -83,10 +88,9 @@ async def test_assets_and_local_endpoints(settings, tmp_path):
                 await client.get(path, headers={"host": "foreign"})
             ).status_code == 403
         client.headers.update(HEADERS)
-        assert (await client.get("/server.py")).status_code == 404
+        assert (await client.get("/__init__.py")).status_code == 404
         disk = (await client.get("/disk")).json()
         assert disk["total"] == shutil.disk_usage(VOLUME).total
-        assert disk["settings"]
         assert (await client.post("/folder")).json() == {"path": str(tmp_path)}
         assert (await client.get("/history")).json() == []
 
@@ -193,11 +197,12 @@ def waiting():
 def test_disconnecting_interrupts_workers_and_discards_partial_scan(waiting, tmp_path):
     scan = ScanService([waiting, ImmediateCleaner()])
     clean = CleanService(scan, LocalFS(Config(roots=())), tmp_path / "log")
-    with server.local_server(scan, clean) as (url, thread):
-        token = httpx.URL(url).params["token"]
+    session = Session.start()
+    app = create_app(session, Config(roots=()), build=lambda _: (scan, clean))
+    with local_server(app) as (address, thread):
         with httpx.Client(
-            base_url=url.split("?")[0],
-            headers={"x-agentsweep-token": token},
+            base_url=address,
+            headers={"x-agentsweep-token": session.token},
             trust_env=False,
         ) as client:
             with client.stream("POST", "/scan") as response:

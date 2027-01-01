@@ -6,10 +6,10 @@ import sys
 from collections import Counter
 
 from .adapters.system import Commands
-from .app.services import unique
 from .composition import CATEGORIES, services
 from .config import Config
 from .domain.models import size_text
+from .features.cleanup.application import unique
 from .paths import VOLUME_LABEL, WINDOWS
 
 
@@ -49,12 +49,11 @@ def main():
 
             return compact(Commands())
         cfg = Config.load()
-        scan, cleaner = services(cfg)
         if args.command is None:
-            from .web.server import serve
+            from .server import serve
 
-            return serve(scan, cleaner, cfg)
-        return asyncio.run(_run(args, scan, cleaner))
+            return serve(cfg)
+        return asyncio.run(_run(args, *services(cfg)))
     except (
         ValueError,
         OSError,

@@ -16,7 +16,12 @@ architecture:
   import_graph: {cycles: [modules]}
   layers: {core: [], outer: [core]}
   layer_modules:
-    core: [agentsweep.app, agentsweep.domain, agentsweep.paths, agentsweep.ports]
+    core:
+      - agentsweep.config
+      - agentsweep.domain
+      - agentsweep.features.cleanup.application
+      - agentsweep.paths
+      - agentsweep.ports
     outer: [agentsweep]
 
 docs:

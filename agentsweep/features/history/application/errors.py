@@ -1,0 +1,2 @@
+class HistoryUnreadable(Exception):
+    pass

@@ -1,67 +1,16 @@
-import asyncio
 import json
 from copy import replace
 from pathlib import Path
 
-from agentsweep.domain.models import Item, Report, now, protect, result
-from agentsweep.domain.snapshot import Snapshot, snapshot
+from agentsweep.domain.models import Report, now, result
+from agentsweep.features.cleanup.application.errors import (
+    InvalidSelection,
+    ProtectedEntry,
+)
 from agentsweep.paths import LOG
 from agentsweep.ports.interfaces import Cleaner, FileSystem
 
-
-class InvalidSelection(ValueError):
-    def __init__(self):
-        super().__init__("Ungültige oder veraltete Auswahl")
-
-
-class ProtectedEntry(ValueError):
-    def __init__(self):
-        super().__init__("Geschützter Eintrag")
-
-
-class ScanService:
-    def __init__(self, cleaners: list[Cleaner]):
-        self.cleaners = {c.id: c for c in cleaners}
-        self.items = {}
-
-    async def scan(self, categories=None):
-        self.items = {}
-        session = Snapshot()
-        token = snapshot.set(session)
-        try:
-            tasks = [
-                asyncio.create_task(self._scan_category(self.cleaners[k]))
-                for k in categories or self.cleaners
-            ]
-        finally:
-            snapshot.reset(token)
-        complete = False
-        try:
-            for task in asyncio.as_completed(tasks):
-                category, items = await task
-                items_by_id = {i.id: i for i in items}
-                self.items.update(items_by_id)
-                yield category, items
-            complete = True
-        finally:
-            if not complete:
-                session.stopped.set()
-                for task in tasks:
-                    task.cancel()
-                self.items = {}
-
-    async def _scan_category(self, c):
-        try:
-            items = [item async for item in c.scan()]
-        except Exception as exc:
-            items = [
-                Item(
-                    category=c.id,
-                    path=c.id,
-                    verdict=protect(str(exc) or type(exc).__name__),
-                )
-            ]
-        return c.id, sorted(items, key=lambda i: -i.size)
+from .scanning import ScanService
 
 
 def unique(items):
@@ -80,6 +29,9 @@ class CleanService:
         self.scan = scan
         self.fs = fs
         self.log = log
+
+    def free(self) -> int:
+        return self.fs.free()
 
     async def clean(self, ids):
         scanned = self.scan.items

@@ -15,10 +15,11 @@ from playwright.async_api import async_playwright
 
 from agentsweep import config
 from agentsweep.adapters.system import LocalFS, extended
+from agentsweep.app import create_app
 from agentsweep.cli import services
 from agentsweep.config import Ages, Config
 from agentsweep.domain.models import Item, allow
-from agentsweep.web.server import create_app
+from agentsweep.features.session.domain import Session
 
 
 def git(path, *args):
@@ -344,9 +345,13 @@ async def test_web_ui(workspace, project, monkeypatch):
     assert not p.exists()
 
 
+def app_for(workspace):
+    return create_app(Session("key"), Config(roots=()), build=lambda _: workspace)
+
+
 async def check_ui(workspace, p):
     host = "127.0.0.1:8000"
-    transport = ASGITransport(app=create_app(*workspace, token="key", host=host))
+    transport = ASGITransport(app=app_for(workspace))
     async with async_playwright() as pw, AsyncClient(transport=transport) as client:
         browser = await pw.chromium.launch(channel="msedge", headless=True)
         page = await browser.new_page()
@@ -420,7 +425,7 @@ async def test_web(workspace, project):
     }
     host = "127.0.0.1:8000"
     url = "http://" + host
-    transport = ASGITransport(app=create_app(*workspace, token="key", host=host))
+    transport = ASGITransport(app=app_for(workspace))
 
     async with AsyncClient(transport=transport, base_url=url) as client:
         await check_api(client, url)

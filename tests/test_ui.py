@@ -8,11 +8,14 @@ from playwright.sync_api import Error, sync_playwright
 
 from agentsweep import config
 from agentsweep.adapters.system import LocalFS
-from agentsweep.app.services import CleanService, ScanService
+from agentsweep.app import create_app
 from agentsweep.config import Config
 from agentsweep.domain import models
 from agentsweep.domain.models import Item, allow, protect, result
-from agentsweep.web import server
+from agentsweep.features.cleanup.application import CleanService, ScanService
+from agentsweep.features.session.domain import Session
+from agentsweep.features.settings.application import FolderPicker
+from agentsweep.server import local_server
 
 
 class Examples:
@@ -44,7 +47,6 @@ class Examples:
 def default_settings(tmp_path, monkeypatch):
     cfg_path = tmp_path / "settings.toml"
     monkeypatch.setattr(config, "CONFIG", cfg_path)
-    monkeypatch.setattr(server, "CONFIG", cfg_path)
     return Config.load()
 
 
@@ -85,25 +87,25 @@ def test_review_overlap_history_and_settings(default_settings, tmp_path, monkeyp
                     (project / "node_modules", 900_000, True),
                     (tmp_path / "active", 100, False),
                 ),
-                Examples("builds"),
+                builds,
                 Examples("docker_images", ("<strong>lokal</strong>", 100, True)),
             ]
         )
         return scan, CleanService(scan, LocalFS(cfg), tmp_path / "log.jsonl")
 
-    monkeypatch.setattr(server, "services", examples)
-    scan, clean = examples(default_settings)
-    scan.cleaners["builds"].pause = True
+    builds = Examples("builds")
+    builds.pause = True
+    session = Session.start()
+    picker = FolderPicker(lambda: str(project))
+    app = create_app(session, default_settings, folder_picker=picker, build=examples)
     errors = []
     with (
         sync_playwright() as pw,
-        server.local_server(
-            scan, clean, cfg=default_settings, pick_folder=lambda: str(project)
-        ) as (url, _),
+        local_server(app) as (address, _),
         open_page(pw) as page,
     ):
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(url)
+        page.goto(session.url(address))
         page.locator("#deps .row input").check()
         assert page.locator("#clean").is_disabled()
         page.locator("#rescan").click()
@@ -141,7 +143,7 @@ def test_review_overlap_history_and_settings(default_settings, tmp_path, monkeyp
         page.locator('[data-view="history"]').click()
         page.wait_for_selector(".history-entry")
         assert str(project) in page.locator("#historyList").inner_text()
-        scan.cleaners["builds"].pause = True
+        builds.pause = True
         page.locator('[data-view="sweep"]').click()
         page.locator("#rescan").click()
         page.wait_for_selector("#deps .row input:enabled")

@@ -9,10 +9,10 @@ import pytest
 
 from agentsweep.adapters.system import Commands, LocalFS
 from agentsweep.adapters.windows.diskpart import compact
-from agentsweep.app.services import CleanService, ScanService
 from agentsweep.cleaners.caches import Caches
 from agentsweep.cleaners.docker import ENGINE, DockerBuildCache, DockerImages
 from agentsweep.config import Config
+from agentsweep.features.cleanup.application import CleanService, ScanService
 
 
 def harness(cls, tmp_path, cmd):

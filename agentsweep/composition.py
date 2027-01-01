@@ -1,11 +1,11 @@
 from .adapters.system import Commands, LocalFS, Processes
-from .app.services import CleanService, ScanService
 from .cleaners.browser_profiles import BrowserProfiles
 from .cleaners.builds import Builds
 from .cleaners.caches import Caches
 from .cleaners.deps import Dependencies
 from .cleaners.docker import DockerBuildCache, DockerImages
 from .cleaners.worktrees import Worktrees
+from .features.cleanup.application import CleanService, ScanService
 from .paths import WINDOWS
 
 if WINDOWS:

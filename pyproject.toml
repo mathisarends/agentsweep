@@ -47,8 +47,9 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.fastapi-canon.checks.composition]
-app = "agentsweep.web.server:_build_app"
-require-installed = ["agentsweep.web"]
+app = "agentsweep.app:application"
+require-installed = ["agentsweep.features"]
+require-gates = true
 require-complete = true
 fail-on = "warning"
 

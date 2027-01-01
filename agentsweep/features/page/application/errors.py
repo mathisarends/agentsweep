@@ -1,0 +1,2 @@
+class AssetMissing(Exception):
+    pass

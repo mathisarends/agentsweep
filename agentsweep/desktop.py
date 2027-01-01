@@ -3,10 +3,12 @@ import sys
 from html import escape
 from pathlib import Path
 
-from .composition import services
+from .app import create_app
 from .config import Config
+from .features.session.domain import Session
+from .features.settings.application import FolderPicker
 from .paths import CONFIG, MACOS, WINDOWS
-from .web.server import local_server
+from .server import local_server
 
 
 def main():
@@ -53,8 +55,10 @@ def main():
         selection = window.create_file_dialog(webview.FileDialog.FOLDER)
         return selection[0] if selection else None
 
-    with local_server(*services(cfg), cfg=cfg, pick_folder=pick_folder) as (url, _):
-        window = webview.create_window("AgentSweep", url, **options)
+    session = Session.start()
+    app = create_app(session, cfg, folder_picker=FolderPicker(pick_folder))
+    with local_server(app) as (address, _):
+        window = webview.create_window("AgentSweep", session.url(address), **options)
         icon_without_bundle = (
             str(Path(__file__).parent / "web/mark.svg") if gui == "qt" else None
         )
