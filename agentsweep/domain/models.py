@@ -72,5 +72,5 @@ class Report(Model):
 def size_text(n):
     for unit in ["B", "KB", "MB", "GB", "TB"]:
         if abs(n) < 1000 or unit == "TB":
-            return f"{n:.1f} {unit}".replace(".", ",")
+            return f"{n:.1f} {unit}"
         n /= 1000

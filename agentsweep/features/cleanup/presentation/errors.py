@@ -7,7 +7,7 @@ from agentsweep.features.cleanup.application import (
     ProtectedEntry,
 )
 
-BUSY = Conflict(Busy, detail="Beschäftigt")
+BUSY = Conflict(Busy, detail="Another operation is in progress")
 INVALID_SELECTION = Error(
     error=InvalidSelection,
     status=400,

@@ -99,10 +99,10 @@ async def test_selection_problems(tmp_path):
                 response,
                 400,
                 "invalid_selection",
-                "Ungültige oder veraltete Auswahl",
+                "Invalid or expired selection",
             )
         response = await client.post("/clean", json={"ids": [item.id]})
-        check_problem(response, 400, "protected_entry", "Geschützter Eintrag")
+        check_problem(response, 400, "protected_entry", "Protected item")
         assert item.path not in response.text
         assert item.verdict.reason not in response.text
         assert scan.items == {item.id: item}
@@ -201,7 +201,7 @@ async def test_unreadable_history_stays_private(tmp_path):
     async with client_for(app) as client:
         response = await client.get("/history")
     check_problem(
-        response, 500, "history_unreadable", "Das Protokoll ist nicht lesbar."
+        response, 500, "history_unreadable", "Could not read the cleanup log."
     )
 
 
@@ -222,19 +222,19 @@ async def test_settings_problems(tmp_path):
         relative,
         400,
         "settings_rejected",
-        "Absolute Pfade ohne .. und ganze Tage angeben.",
+        "Use absolute paths without .. and enter whole days.",
     )
     check_problem(
         not_a_folder,
         400,
         "settings_rejected",
-        f"Bitte einen Projektordner wählen: {file}",
+        f"Choose a project folder: {file}",
     )
     check_problem(
         locked,
         409,
         "settings_locked",
-        "Ein Vorgang läuft noch. Bitte erneut speichern.",
+        "Another operation is in progress. Try saving again later.",
     )
 
 
@@ -279,7 +279,7 @@ class PausedScan:
         await self.started.wait()
         for path in ["/scan", "/clean"]:
             response = await client.post(path, json={"ids": ["item"]})
-            check_problem(response, 409, "busy", "Beschäftigt")
+            check_problem(response, 409, "busy", "Another operation is in progress")
         self.clean.clean.assert_not_awaited()
 
     async def check_available(self, client):

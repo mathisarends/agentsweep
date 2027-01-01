@@ -294,7 +294,7 @@ input[type=checkbox]:indeterminate::after { content: ""; width: 9px; height: 2px
 .state { color: var(--positive); font-size: 13px; gap: 5px; }
 .state.skipped { color: var(--secondary); }
 .state svg { width: 16px; }
-#historyList:empty::after { content: "Verlauf wird geladen …"; display: block; padding: var(--side); }
+#historyList:empty::after { content: "Loading history…"; display: block; padding: var(--side); }
 .placeholder { padding: 72px 20px; text-align: center; }
 .placeholder > svg { width: 36px; height: 36px; color: var(--accent); margin-bottom: 14px; }
 .placeholder p, .settings-grid p, dialog p { color: var(--secondary); margin-top: 7px; }

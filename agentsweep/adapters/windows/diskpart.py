@@ -13,7 +13,7 @@ DISK = LOCAL / "Docker/wsl/disk/docker_data.vhdx"
 
 def _diskpart(path):
     if any(c in str(path) for c in '"\r\n'):
-        raise ValueError("Ungültiger VHDX-Pfad")
+        raise ValueError("Invalid VHDX path")
     commands = f'select vdisk file="{path}"\r\nattach vdisk readonly\r\ncompact vdisk\r\ndetach vdisk\r\nexit'
     elevated = rf"""
     $ErrorActionPreference='Stop'
@@ -46,8 +46,8 @@ def compact(cmd, *, path=DISK, confirm=input, elevate=_diskpart):
     before = path.stat().st_size
     print(f"{path} · {size_text(before)}")
     if confirm(
-        "Docker Desktop und ALLE WSL-Distributionen werden beendet. Ungespeicherte Arbeit kann verloren gehen. Fortfahren? [j/N] "
-    ).strip().lower() not in ("j", "ja"):
+        "This will stop Docker Desktop and ALL WSL distributions. You may lose unsaved work. Continue? [y/N] "
+    ).strip().lower() not in ("y", "yes", "j", "ja"):
         return 0
     docker(cmd, "info", "--format", "{{.Name}}")
     wsl = ("wsl", "-d", "docker-desktop", "-u", "root", "--")
@@ -66,7 +66,7 @@ def compact(cmd, *, path=DISK, confirm=input, elevate=_diskpart):
         None,
     )
     if not mount:
-        raise RuntimeError("Docker-Datenpartition nicht eindeutig gefunden")
+        raise RuntimeError("Could not identify a unique Docker data partition")
     cmd.run(*wsl, "fstrim", "-v", mount, timeout_seconds=600)
     cmd.run("docker", "desktop", "stop", timeout_seconds=180)
     cmd.run("wsl", "--shutdown", timeout_seconds=180)
@@ -74,7 +74,7 @@ def compact(cmd, *, path=DISK, confirm=input, elevate=_diskpart):
     elevate(path)
     after = path.stat().st_size
     print(
-        f"Vorher {size_text(before)} · danach {size_text(after)} · Differenz {size_text(before - after)}"
+        f"Before {size_text(before)} · after {size_text(after)} · difference {size_text(before - after)}"
     )
     return 0
 

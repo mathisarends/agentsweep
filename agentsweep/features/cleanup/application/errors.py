@@ -4,9 +4,9 @@ class Busy(Exception):
 
 class InvalidSelection(ValueError):
     def __init__(self):
-        super().__init__("Ungültige oder veraltete Auswahl")
+        super().__init__("Invalid or expired selection")
 
 
 class ProtectedEntry(ValueError):
     def __init__(self):
-        super().__init__("Geschützter Eintrag")
+        super().__init__("Protected item")

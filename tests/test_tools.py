@@ -113,7 +113,7 @@ def test_compact_only_after_confirmation(tmp_path):
     assert compact(cmd, path=p, confirm=lambda _: "n", elevate=elevate) == 0
     cmd.run.assert_not_called()
     cmd.run.side_effect = ["docker-desktop", "/mnt/docker-desktop-disk\n", "", "", ""]
-    compact(cmd, path=p, confirm=lambda _: "ja", elevate=elevate)
+    compact(cmd, path=p, confirm=lambda _: "yes", elevate=elevate)
     assert cmd.run.call_args_list[2].args[-3:] == (
         "fstrim",
         "-v",
@@ -124,7 +124,7 @@ def test_compact_only_after_confirmation(tmp_path):
     elevate.assert_called_once_with(p)
     cmd.run.side_effect = ["docker-desktop", "/"]
     with pytest.raises(RuntimeError):
-        compact(cmd, path=p, confirm=lambda _: "j", elevate=elevate)
+        compact(cmd, path=p, confirm=lambda _: "y", elevate=elevate)
     elevate.assert_called_once()
 
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -76,10 +76,10 @@
     <header class="topbar">
       <div class="wrap top-inner">
         <div class="brand"><img src="/mark.svg" alt="" width="34" height="34" />AgentSweep</div>
-        <nav aria-label="Hauptnavigation">
-          <button data-view="sweep" aria-current="page"><svg><use href="#i-broom"/></svg>Bereinigung</button>
-          <button data-view="history"><svg><use href="#i-history"/></svg>Verlauf</button>
-          <button data-view="settings" id="settingsLink"><svg><use href="#i-settings"/></svg>Einstellungen</button>
+        <nav aria-label="Main navigation">
+          <button data-view="sweep" aria-current="page"><svg><use href="#i-broom"/></svg>Cleanup</button>
+          <button data-view="history"><svg><use href="#i-history"/></svg>History</button>
+          <button data-view="settings" id="settingsLink"><svg><use href="#i-settings"/></svg>Settings</button>
         </nav>
       </div>
     </header>
@@ -88,22 +88,22 @@
       <section id="sweep">
         <div class="heading">
           <div>
-            <h1>Speicher aufräumen</h1>
-            <div class="statusline"><span id="status" role="status">Scan wird vorbereitet …</span></div>
+            <h1>Free up disk space</h1>
+            <div class="statusline"><span id="status" role="status">Preparing scan…</span></div>
           </div>
-          <button class="action" id="rescan" disabled><svg><use href="#i-refresh"/></svg><span>Neu scannen</span></button>
+          <button class="action" id="rescan" disabled><svg><use href="#i-refresh"/></svg><span>Rescan</span></button>
         </div>
         <div id="notice" role="status"></div>
         <div class="banner" id="missing" hidden>
           <svg><use href="#i-folder"/></svg>
-          <span>Kein Projektordner gefunden.</span>
-          <button class="link" id="chooseRoot">Ordner festlegen</button>
+          <span>No project folder found.</span>
+          <button class="link" id="chooseRoot">Choose folder</button>
         </div>
         <div class="workspace">
           <section class="panel categories">
             <div class="card-title">
-              <h2>Kategorien</h2>
-              <button id="selectAll" class="link" disabled>Alle auswählen</button>
+              <h2>Categories</h2>
+              <button id="selectAll" class="link" disabled>Select all</button>
             </div>
             <div id="list"></div>
           </section>
@@ -111,41 +111,41 @@
           <aside class="summary">
             <section class="panel storage" aria-labelledby="driveName">
               <div class="card-title">
-                <h2 id="driveName">Speicherplatz</h2>
+                <h2 id="driveName">Disk space</h2>
                 <span class="drive"><svg><use href="#i-disk"/></svg><span id="volume"></span></span>
               </div>
               <div class="meter">
                 <svg id="gauge" viewBox="0 0 240 240" aria-hidden="true"></svg>
-                <div class="meter-value"><strong id="percent">–</strong><span>belegt</span></div>
+                <div class="meter-value"><strong id="percent">–</strong><span>used</span></div>
               </div>
               <div class="legend">
-                <div><span class="key used">Belegt</span><strong id="used">–</strong></div>
-                <div><span class="key">Frei</span><strong id="free">–</strong></div>
+                <div><span class="key used">Used</span><strong id="used">–</strong></div>
+                <div><span class="key">Free</span><strong id="free">–</strong></div>
               </div>
             </section>
             <section class="panel selection">
               <div class="selected-count">
-                <h2>Auswahl</h2><span id="selection" aria-live="polite">0 Einträge</span>
+                <h2>Selection</h2><span id="selection" aria-live="polite">0 items</span>
               </div>
               <div class="estimate">
-                <span>Geschätzter Gewinn</span>
+                <span>Estimated savings</span>
                 <strong id="gain">0 B</strong>
               </div>
               <p id="uncertain" class="muted" hidden></p>
-              <button class="action primary" id="clean" disabled><svg><use href="#i-sparkles"/></svg><span>Aufräumen</span></button>
+              <button class="action primary" id="clean" disabled><svg><use href="#i-sparkles"/></svg><span>Clean up</span></button>
             </section>
           </aside>
         </div>
-        <p class="safety"><svg><use href="#i-shield"/></svg><span>AgentSweep prüft deine Auswahl vor dem Löschen erneut. Alle Daten bleiben auf diesem Gerät.</span></p>
+        <p class="safety"><svg><use href="#i-shield"/></svg><span>AgentSweep checks your selection again before deletion. All data stays on this device.</span></p>
       </section>
 
       <section id="history" hidden>
         <div class="heading">
           <div>
-            <h1>Verlauf</h1>
-            <p>Die letzten 100 Einträge aus dem lokalen Protokoll.</p>
+            <h1>History</h1>
+            <p>The last 100 entries from the local cleanup log.</p>
           </div>
-          <button class="action" id="refreshHistory"><svg><use href="#i-refresh"/></svg>Aktualisieren</button>
+          <button class="action" id="refreshHistory"><svg><use href="#i-refresh"/></svg>Refresh</button>
         </div>
         <div class="panel" id="historyList" role="status"></div>
       </section>
@@ -153,36 +153,36 @@
       <section id="settings" hidden>
         <div class="heading">
           <div>
-            <h1>Einstellungen</h1>
-            <p>Lege fest, wo AgentSweep sucht und welche Dateien geschützt bleiben.</p>
+            <h1>Settings</h1>
+            <p>Choose where AgentSweep looks and which files to protect.</p>
           </div>
         </div>
         <form id="preferences">
           <div class="settings-grid">
             <section class="panel paths">
               <div>
-                <h2>Projektordner</h2>
-                <p>Nur vertrauenswürdige Ordner hinzufügen. AgentSweep prüft auch deren Unterordner mit Git.</p>
+                <h2>Project folders</h2>
+                <p>Add only trusted folders. AgentSweep also runs Git in their subfolders.</p>
                 <div id="roots"></div>
-                <button class="link add" type="button" data-target="roots"><svg><use href="#i-plus"/></svg>Ordner hinzufügen</button>
+                <button class="link add" type="button" data-target="roots"><svg><use href="#i-plus"/></svg>Add folder</button>
               </div>
               <div>
-                <h2>Geschützte Pfade</h2>
-                <p>Diese Dateien und Ordner sind von der Bereinigung ausgeschlossen.</p>
+                <h2>Protected paths</h2>
+                <p>AgentSweep skips these files and folders during cleanup.</p>
                 <div id="protected"></div>
-                <button class="link add" type="button" data-target="protected"><svg><use href="#i-plus"/></svg>Pfad hinzufügen</button>
+                <button class="link add" type="button" data-target="protected"><svg><use href="#i-plus"/></svg>Add path</button>
               </div>
             </section>
             <section class="panel ages">
-              <h2>Mindestalter</h2>
-              <p>So viele volle Tage müssen seit der letzten Aktivität vergangen sein. Bei Docker-Images zählt das Erstellungsdatum.</p>
+              <h2>Minimum age</h2>
+              <p>Enter full days since the last activity. For Docker images, age starts at creation.</p>
               <div id="ages"></div>
             </section>
           </div>
           <div class="actions">
             <p id="configPath" class="muted"></p>
-            <button type="button" class="action" id="discard">Abbrechen</button>
-            <button type="submit" class="action primary" id="save">Speichern &amp; scannen</button>
+            <button type="button" class="action" id="discard">Cancel</button>
+            <button type="submit" class="action primary" id="save">Save &amp; scan</button>
           </div>
           <p id="settingsError" role="alert"></p>
         </form>
@@ -191,13 +191,13 @@
 
     <dialog id="dialog" aria-labelledby="question" aria-describedby="warning">
       <div class="dialog-icon"><svg><use href="#i-broom"/></svg></div>
-      <h2 id="question">Dauerhaft aufräumen?</h2>
+      <h2 id="question">Delete permanently?</h2>
       <p id="proposal"></p>
       <div id="review"></div>
-      <p id="warning">Gelöschte Dateien landen nicht im Papierkorb.</p>
+      <p id="warning">Deleted files bypass the trash. This cannot be undone.</p>
       <div class="actions">
-        <button id="cancel" class="action" autofocus>Abbrechen</button>
-        <button id="confirm" class="action danger">Jetzt aufräumen</button>
+        <button id="cancel" class="action" autofocus>Cancel</button>
+        <button id="confirm" class="action danger">Clean up now</button>
       </div>
     </dialog>
   </body>

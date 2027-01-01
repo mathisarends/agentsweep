@@ -57,7 +57,7 @@ def marker(parent, *names):
         except FileNotFoundError:
             continue
         if linked(info):
-            raise ValueError(f"Verknüpftes Projektmerkmal {name}")
+            raise ValueError(f"Project marker is a link: {name}")
         if stat.S_ISREG(info.st_mode):
             return True
     return False
@@ -188,7 +188,7 @@ def _activity(cmd: CommandRunner, repo: Path, roots: tuple[Path, ...]) -> dateti
         ).strip()
     )
     if not any(index.is_relative_to(root) for root in roots):
-        raise ValueError("Git-Index außerhalb der Wurzeln")
+        raise ValueError("Git index outside the project roots")
     plain(index)
     latest = index.stat().st_mtime
     checked = set()
@@ -197,13 +197,13 @@ def _activity(cmd: CommandRunner, repo: Path, roots: tuple[Path, ...]) -> dateti
         if not record:
             continue
         if not record.startswith("H "):
-            raise ValueError("Git-Index mit Konflikten oder ausgeblendeten Dateien")
+            raise ValueError("Git index contains conflicts or hidden files")
         rel = Path(record[2:])
         if OUTPUTS.intersection(rel.parts[:-1]):
             continue
         path = repo / rel
         if not path.is_relative_to(repo) or ".." in rel.parts:
-            raise ValueError("Unsicherer Git-Pfad")
+            raise ValueError("Unsafe Git path")
         try:
             if path.parent not in checked:
                 plain(path.parent)
@@ -212,8 +212,12 @@ def _activity(cmd: CommandRunner, repo: Path, roots: tuple[Path, ...]) -> dateti
             if not linked(s):
                 latest = max(latest, s.st_mtime)
         except FileNotFoundError:
-            raise ValueError("Versionierte Datei fehlt") from None
+            raise ValueError("Tracked file missing") from None
     return datetime.fromtimestamp(latest, UTC)
+
+
+def day_count(days: int) -> str:
+    return "1 day" if days == 1 else f"{days} days"
 
 
 def old_enough(date, days):
@@ -244,7 +248,7 @@ class Base:
 
     def verify_sync(self, item):
         if not item.verdict.allowed or item.category != self.id:
-            return protect("Eintrag ist geschützt")
+            return protect("Item is protected")
         try:
             new = self.refresh(item)
             if not new.verdict.allowed:
@@ -255,10 +259,10 @@ class Base:
                 new.size,
                 new.shared,
             ):
-                return protect("Seit dem Scan geändert")
+                return protect("Changed since the scan")
             return new.verdict
         except StopIteration:
-            return protect("Nicht mehr vorhanden")
+            return protect("No longer present")
         except Exception as exc:
             return protect(str(exc) or type(exc).__name__)
 
@@ -315,7 +319,7 @@ class Folder(Base):
             shared=tree.shared,
             fingerprint=tree.fingerprint,
             repo=repo,
-            verdict=protect("Prüfung ausstehend"),
+            verdict=protect("Pending review"),
         )
         try:
             date, verdict, extra = self.criteria(p, repo, tree)
@@ -332,28 +336,36 @@ class Folder(Base):
 
     def criteria(self, p, repo, tree):
         if p.name not in self.names or not generated(p):
-            raise ValueError("Projektmerkmale fehlen")
+            raise ValueError("Missing project markers")
         repo = _repo_for(p, self.cfg.roots)
         if not repo:
-            raise ValueError("Projektaktivität ohne Git unbekannt")
+            raise ValueError("Cannot determine project activity without Git")
         rel = p.relative_to(repo).as_posix()
         if git(self.cmd, repo, "--literal-pathspecs", "ls-files", "-z", "--", rel):
-            raise ValueError("Enthält versionierte Dateien")
+            raise ValueError("Contains tracked files")
         if self.id == "builds" and not git(
             self.cmd, repo, "check-ignore", "--", rel + "/", ok=(0, 1)
         ):
-            raise ValueError("Von Git nicht ignoriert")
+            raise ValueError("Git does not ignore this folder")
         date = activity(self.cmd, repo, self.cfg.roots)
         days = getattr(self.cfg.max_age_days, self.id)
         if not old_enough(date, days):
-            return date, protect(f"Projekt in den letzten {days} Tagen aktiv"), ""
+            return (
+                date,
+                protect(f"Project active within the last {day_count(days)}"),
+                "",
+            )
         if self.processes.busy(p.parent):
-            return date, protect("Prozess verwendet das Projekt"), ""
-        return date, allow(f"Projekt seit mindestens {days} Tagen inaktiv"), str(repo)
+            return date, protect("A process is using this project"), ""
+        return (
+            date,
+            allow(f"Project inactive for at least {day_count(days)}"),
+            str(repo),
+        )
 
     def move(self, p, tmp, item):
         if os.path.lexists(extended(tmp)):
-            raise FileExistsError(f"Ziel existiert bereits: {tmp}")
+            raise FileExistsError(f"Destination already exists: {tmp}")
         os.rename(extended(p), extended(tmp))
 
     def dispose(self, tmp, item) -> str | None:
@@ -368,7 +380,7 @@ class Folder(Base):
             self.fs.check(tmp, self.roots)
             tree = measure(tmp, worktree=self.id == "worktrees")
             if not item.fingerprint.startswith(tree.fingerprint) or tree.risk:
-                raise ValueError("Ordner beim Umbenennen verändert")
+                raise ValueError("Folder changed during rename")
             reason = self.dispose(tmp, item)
         except Exception as exc:
             if tmp.exists():
@@ -376,7 +388,7 @@ class Folder(Base):
                     self.move(tmp, p, item)
                 except Exception as rollback:
                     raise RuntimeError(
-                        f"{exc}. Wiederherstellung fehlgeschlagen, siehe {tmp} ({rollback})"
+                        f"{exc}. Restore failed, see {tmp} ({rollback})"
                     ) from exc
             raise
-        return result(item, True, reason or "Entfernt")
+        return result(item, True, reason or "Removed")

@@ -2,7 +2,7 @@ import os
 import re
 from datetime import UTC, datetime
 
-from .base import Folder, allow, linked, marker, old_enough, plain, protect
+from .base import Folder, allow, day_count, linked, marker, old_enough, plain, protect
 
 _PATTERN = re.compile(
     r"HeadlessChrome[0-9]{9,16}|(?:browserrig|report|vizron)-chrome-[a-z0-9_]{8}|"
@@ -55,14 +55,17 @@ class BrowserProfiles(Folder):
 
     def criteria(self, p, repo, tree):
         if p.parent not in self.roots or not _PATTERN.fullmatch(p.name):
-            raise ValueError("Kein bekanntes temporäres Profil")
+            raise ValueError("Unrecognized temporary profile")
         date = datetime.fromtimestamp(tree.latest, UTC)
         days = self.cfg.max_age_days.browser_profiles
         if not _has_profile_files(p):
-            return date, protect("Profilmerkmale fehlen"), ""
+            return date, protect("Missing profile markers"), ""
         if self.processes.busy(p, browser=True):
-            return date, protect("Profil wird von einem Prozess verwendet"), ""
+            return date, protect("A process is using this profile"), ""
         if not old_enough(date, days):
-            return date, protect("Profil noch zu neu"), ""
-        age = "1 Tag" if days == 1 else f"{days} Tage"
-        return date, allow(f"Unbenutztes Agent-Profil, mindestens {age} alt"), ""
+            return date, protect("Profile too recent"), ""
+        return (
+            date,
+            allow(f"Unused browser profile, at least {day_count(days)} old"),
+            "",
+        )

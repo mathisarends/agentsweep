@@ -207,7 +207,7 @@ def test_scan_summarizes_large_batch(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["agentsweep", "scan", "crx"])
     assert main() == 0
     summary = capsys.readouterr().out
-    assert "101 von 101" in summary and "Einzelpfade" in summary
+    assert "101 of 101" in summary and "individual paths" in summary
 
 
 def test_json_lists_every_package_of_large_batch(large_batch, monkeypatch, capsys):

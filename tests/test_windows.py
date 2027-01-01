@@ -122,16 +122,16 @@ def test_merged_worktree_takes_its_branch_along(workspace, project):
     git(w, "commit", "--allow-empty", "-m", "work")
     publish(project)
     (item,) = read(workspace, "worktrees")
-    assert "Branch bleibt erhalten" in item.verdict.reason
+    assert "branch will be kept" in item.verdict.reason
     git(project, "merge", "--no-ff", "-m", "merge", "topic")
     publish(project)
     (outcome,) = remove(workspace, item)
     assert not outcome.success, outcome
     assert w.exists()
     (item,) = read(workspace, "worktrees")
-    assert "in origin/main enthalten" in item.verdict.reason
+    assert "merged into origin/main" in item.verdict.reason
     (outcome,) = remove(workspace, item)
-    assert outcome.success and "Branch topic" in outcome.reason, outcome
+    assert outcome.success and "branch topic" in outcome.reason, outcome
     assert not w.exists()
     assert branches(project) == ["main"]
 
@@ -294,18 +294,18 @@ def test_rename_failure_skips_item(workspace, project, monkeypatch):
     (item,) = read(workspace, "deps")
 
     def fail(*args):
-        raise PermissionError("In Verwendung")
+        raise PermissionError("In use")
 
     monkeypatch.setattr(workspace[0].cleaners["deps"], "move", fail)
     (outcome,) = remove(workspace, item)
-    assert not outcome.success and "In Verwendung" in outcome.reason
+    assert not outcome.success and "In use" in outcome.reason
     assert dep.exists()
 
 
 @pytest.mark.parametrize("path", config.BROWSER_ROOTS, ids=str)
 def test_default_browser_paths_cannot_be_enabled(path):
     fs = LocalFS(Config(roots=(path.parent,), profile_dirs=(path,)))
-    with pytest.raises(ValueError, match="Geschützter Pfad"):
+    with pytest.raises(ValueError, match="Protected path"):
         fs.check(path / "browser-runtime-chrome-realtest", (path,))
 
 
@@ -335,7 +335,7 @@ def test_unreadable_browser_protects_profile(workspace, project, profile_process
     profile_processes.append(browser)
     (item,) = read(workspace, "browser_profiles")
     assert not item.verdict.allowed
-    assert item.verdict.reason == "Profil wird von einem Prozess verwendet"
+    assert item.verdict.reason == "A process is using this profile"
 
 
 @pytest.mark.usefixtures("profile_processes")
@@ -386,7 +386,7 @@ async def test_live_edge_profile(workspace, project):
     if not Path(
         "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
     ).exists():
-        pytest.skip("Microsoft Edge fehlt")
+        pytest.skip("Microsoft Edge is missing")
     p = project.parent / "browser-runtime-chrome-realtest"
     await check_edge(workspace, p)
     assert p.exists()
@@ -397,7 +397,7 @@ async def test_web_ui(workspace, project, monkeypatch):
     if not Path(
         "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
     ).exists():
-        pytest.skip("Microsoft Edge fehlt")
+        pytest.skip("Microsoft Edge is missing")
     p = profile(project)
     crx = workspace[0].cleaners["crx"]
     more_than_one_page = [
@@ -449,7 +449,7 @@ async def check_ui(workspace, p):
         assert await page.locator("#crx .entry").count() == 100
         bulk = page.locator("#crx .row input")
         await bulk.check()
-        await page.get_by_text("Weiter", exact=True).click()
+        await page.get_by_text("Next", exact=True).click()
         assert await page.locator("#crx .entry").count() == 1
         assert await page.locator("#crx .entry input").is_checked()
         await bulk.uncheck()
@@ -463,7 +463,7 @@ async def check_ui(workspace, p):
         await page.locator("#clean").click()
         await page.locator("#confirm").click()
         await page.wait_for_selector("#notice:not(:empty)")
-        assert "1 bereinigt" in await page.locator("#notice").inner_text()
+        assert "1 cleaned" in await page.locator("#notice").inner_text()
         await browser.close()
 
 

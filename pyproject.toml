@@ -1,7 +1,7 @@
 [project]
 name = "agentsweep"
 version = "0.2.0"
-description = "Lokale Speicherbereinigung für Windows, macOS und Linux"
+description = "Local disk cleanup for Windows, macOS and Linux"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "fastapi>=0.115",

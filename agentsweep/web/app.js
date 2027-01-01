@@ -3,15 +3,15 @@
 const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get("token");
 const labels = {
-  worktrees: "Git-Worktrees",
-  branches: "Git-Branches",
-  deps: "Projektabhängigkeiten",
-  builds: "Build-Ordner",
-  browser_profiles: "Browserprofile",
-  crx: "Chromium-Installationsreste",
-  docker_images: "Docker-Images",
-  docker_build_cache: "Docker-Build-Cache",
-  caches: "Paket-Caches",
+  worktrees: "Git worktrees",
+  branches: "Git branches",
+  deps: "Project dependencies",
+  builds: "Build folders",
+  browser_profiles: "Browser profiles",
+  crx: "Chromium installation files",
+  docker_images: "Docker images",
+  docker_build_cache: "Docker build cache",
+  caches: "Package caches",
 };
 const pageSize = 100;
 const groups = new Map();
@@ -53,17 +53,17 @@ function bytes(n) {
     n /= 1000;
     index++;
   }
-  return n.toLocaleString("de-DE", {maximumFractionDigits: 1}) + " " +
+  return n.toLocaleString("en-US", {maximumFractionDigits: 1}) + " " +
     ["B", "KB", "MB", "GB", "TB", "PB"][index];
 }
 
-const count = (n) => n.toLocaleString("de-DE") + (n === 1 ? " Eintrag" : " Einträge");
+const count = (n) => n.toLocaleString("en-US") + (n === 1 ? " item" : " items");
 const all = () => [...groups.values()].flat().filter(Boolean);
 const selected = () => all().filter((item) => chosen.has(item.id));
 const estimate = (items) => items.reduce((sum, item) => sum + item.estimated_c, 0);
 const unknown = (items) => items.some((item) => item.size > 0 && !item.estimated_c);
-const gain = (items) => unknown(items) && !estimate(items) ? "Offen" : bytes(estimate(items));
-const date = (timestamp) => new Date(timestamp).toLocaleString("de-DE", {
+const gain = (items) => unknown(items) && !estimate(items) ? "Unknown" : bytes(estimate(items));
+const date = (timestamp) => new Date(timestamp).toLocaleString("en-US", {
   dateStyle: "short", timeStyle: "short",
 });
 
@@ -77,12 +77,12 @@ async function request(path, data, signal) {
       signal,
     });
   } catch {
-    throw Error("Keine Verbindung zu AgentSweep. Bitte die App erneut öffnen.");
+    throw Error("Cannot connect to AgentSweep. Reopen the app.");
   }
   if (!response.ok) {
-    if (response.status === 403) throw Error("Zugriff verweigert. Bitte AgentSweep erneut öffnen.");
+    if (response.status === 403) throw Error("Access denied. Reopen AgentSweep.");
     const {detail} = await response.json().catch(() => ({}));
-    throw Error(typeof detail === "string" ? detail : "Anfrage fehlgeschlagen. Bitte erneut versuchen.");
+    throw Error(typeof detail === "string" ? detail : "Request failed. Try again.");
   }
   return response;
 }
@@ -94,7 +94,7 @@ function disk(free) {
   $("volume").textContent = info.volume + " · " + bytes(info.total);
   $("used").textContent = bytes(used);
   $("free").textContent = bytes(free);
-  $("percent").textContent = percent + " %";
+  $("percent").textContent = percent + "%";
   $("gauge").replaceChildren();
   for (let i = 0; i < 100; i++) {
     const tick = document.createElementNS(svgNS, "line");
@@ -146,14 +146,14 @@ function sync() {
   $("selection").textContent = count(pick.length);
   $("gain").textContent = gain(pick);
   $("uncertain").hidden = !unknown(pick);
-  $("uncertain").textContent = "Docker, uv, pnpm und andere Laufwerke sind in der Schätzung nicht enthalten.";
+  $("uncertain").textContent = "The estimate excludes Docker, uv, pnpm and other drives.";
   $("clean").disabled = phase !== "ready" || !pick.length;
-  $("clean").querySelector("span").textContent = phase === "cleaning" ? "Räume auf …" : "Aufräumen";
+  $("clean").querySelector("span").textContent = phase === "cleaning" ? "Cleaning up…" : "Clean up";
   $("rescan").disabled = phase === "cleaning";
   $("settingsLink").disabled = phase === "cleaning";
   $("chooseRoot").disabled = phase === "cleaning";
   $("rescan").querySelector("use").setAttribute("href", phase === "scanning" ? "#i-stop" : "#i-refresh");
-  $("rescan").querySelector("span").textContent = phase === "scanning" ? "Scan stoppen" : "Neu scannen";
+  $("rescan").querySelector("span").textContent = phase === "scanning" ? "Stop scan" : "Rescan";
   $("selectAll").disabled = phase !== "ready" || !all().some((i) => i.verdict.allowed);
   let allSelected = true;
   for (const [key, items] of groups) {
@@ -174,7 +174,7 @@ function sync() {
       field.closest("label").querySelector(".covered").hidden = !covered;
     }
   }
-  $("selectAll").textContent = allSelected && pick.length ? "Auswahl aufheben" : "Alle auswählen";
+  $("selectAll").textContent = allSelected && pick.length ? "Deselect all" : "Select all";
   $("selectAll").onclick = () => select(all(), !allSelected);
 }
 
@@ -185,10 +185,10 @@ function entry(item) {
   check.id = item.id;
   check.onchange = () => select([item], check.checked);
   const details = tag("div", "details");
-  const reason = tag("small", "", (item.verdict.allowed ? "" : "Geschützt · ") + item.verdict.reason +
-    (item.shared ? " · " + bytes(item.shared) + " mehrfach verlinkt" : ""));
+  const reason = tag("small", "", (item.verdict.allowed ? "" : "Protected · ") + item.verdict.reason +
+    (item.shared ? " · " + bytes(item.shared) + " with multiple links" : ""));
   if (!item.verdict.allowed) reason.prepend(icon("lock"));
-  details.append(tag("span", "", item.path), reason, tag("small", "covered", "In der übergeordneten Auswahl enthalten"));
+  details.append(tag("span", "", item.path), reason, tag("small", "covered", "Included in the selected parent folder"));
   label.append(check, details, tag("time", "", item.activity ? date(item.activity) : "–"), tag("span", "bytes", bytes(item.size)));
   return label;
 }
@@ -206,9 +206,9 @@ function pagination(key, start, length) {
     };
     return btn;
   };
-  bar.append(step("Zurück", -1, start === 0),
-    (start + 1) + "–" + Math.min(start + pageSize, length) + " von " + length,
-    step("Weiter", 1, start + pageSize >= length));
+  bar.append(step("Previous", -1, start === 0),
+    (start + 1) + "–" + Math.min(start + pageSize, length) + " of " + length,
+    step("Next", 1, start + pageSize >= length));
   return bar;
 }
 
@@ -224,7 +224,7 @@ function draw(key) {
   const row = tag("div", "row");
   const box = tag("input");
   box.type = "checkbox";
-  box.setAttribute("aria-label", title + " auswählen");
+  box.setAttribute("aria-label", "Select " + title);
   box.onchange = () => select(items, box.checked);
   const button = tag("button");
   button.setAttribute("aria-expanded", expanded.has(key));
@@ -235,7 +235,7 @@ function draw(key) {
     sync();
     article.querySelector(".row button").focus({preventScroll: true});
   };
-  const pending = phase === "scanning" ? "Wird geprüft …" : "Nicht geprüft";
+  const pending = phase === "scanning" ? "Scanning…" : "Not scanned";
   const quantity = tag("span", "count", pending);
   let size = "–";
   if (items) {
@@ -243,18 +243,18 @@ function draw(key) {
     const unavailable = items.length && !allowed.length &&
       items.every((i) => i.path === key || (key === "caches" && ["uv","npm","pnpm"].includes(i.path)));
     if (unavailable) {
-      quantity.textContent = "Nicht verfügbar";
+      quantity.textContent = "Unavailable";
     } else if (!items.length) {
-      quantity.textContent = "Keine Einträge";
+      quantity.textContent = "No items";
     } else if (!allowed.length) {
-      quantity.textContent = items.length + " geschützt";
+      quantity.textContent = items.length + " protected";
       quantity.prepend(icon("lock"));
     } else {
       quantity.textContent = count(allowed.length);
       size = bytes(allowed.reduce((total, item) => total + item.size, 0));
       if (items.length > allowed.length) {
-        quantity.textContent = allowed.length + " von " + items.length + " wählbar";
-        quantity.title = count(allowed.length) + " auswählbar · " + (items.length - allowed.length) + " geschützt";
+        quantity.textContent = allowed.length + " of " + items.length + " eligible";
+        quantity.title = count(allowed.length) + " eligible · " + (items.length - allowed.length) + " protected";
       }
     }
   }
@@ -263,7 +263,7 @@ function draw(key) {
   article.replaceChildren(row);
   if (!expanded.has(key)) return;
   if (!items || !items.length) {
-    article.append(tag("p", "empty-group", items ? "Keine passenden Dateien oder Ordner gefunden." : pending));
+    article.append(tag("p", "empty-group", items ? "No matching files or folders found." : pending));
     return;
   }
   const start = (pages.get(key) || 0) * pageSize;
@@ -291,7 +291,7 @@ async function scan(keepNotice = false) {
   expanded.clear();
   $("list").replaceChildren();
   if (!keepNotice) notice();
-  status("scanning", "Scan wird vorbereitet …");
+  status("scanning", "Preparing scan…");
   try {
     info = await (await request("disk", undefined, controller.signal)).json();
     disk(info.free);
@@ -300,15 +300,15 @@ async function scan(keepNotice = false) {
       groups.set(key, null);
       draw(key);
     }
-    status("scanning", "0 von " + groups.size + " Kategorien geprüft");
+    status("scanning", "0 of " + groups.size + " categories scanned");
     const response = await request("scan", {}, controller.signal);
     let completed = 0;
     function consume(line) {
       const {category, items} = JSON.parse(line);
-      if (groups.get(category) !== null || !Array.isArray(items)) throw Error("Ungültiges Scan-Ergebnis.");
+      if (groups.get(category) !== null || !Array.isArray(items)) throw Error("Invalid scan result.");
       groups.set(category, items);
       draw(category);
-      status("scanning", ++completed + " von " + groups.size + " Kategorien geprüft");
+      status("scanning", ++completed + " of " + groups.size + " categories scanned");
     }
     if (response.body && window.TextDecoderStream) {
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -324,19 +324,19 @@ async function scan(keepNotice = false) {
     } else {
       (await response.text()).trim().split("\n").forEach(consume);
     }
-    if (completed !== groups.size) throw Error("Scan unvollständig. Bitte neu scannen.");
-    const now = new Date().toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+    if (completed !== groups.size) throw Error("Incomplete scan. Scan again.");
+    const now = new Date().toLocaleTimeString("en-US", {hour: "2-digit", minute: "2-digit"});
     const available = all().filter((i) => i.verdict.allowed).length;
-    status("ready", "Letzter Scan um " + now + " Uhr · " +
-      (available ? count(available) + " auswählbar" : "Keine auswählbaren Einträge"));
+    status("ready", "Last scan at " + now + " · " +
+      (available ? count(available) + " eligible" : "No items eligible for cleanup"));
   } catch (error) {
     if (activeScan !== controller) return;
     chosen.clear();
     if (controller.signal.aborted) {
-      status("stopped", "Scan gestoppt. Zum Aufräumen bitte neu scannen.");
+      status("stopped", "Scan stopped. Scan again before cleaning up.");
     } else {
       notice(error.message, true);
-      status("error", "Scan abgebrochen");
+      status("error", "Scan canceled");
     }
     for (const [key, items] of groups) if (!items) draw(key);
     sync();
@@ -348,9 +348,9 @@ async function scan(keepNotice = false) {
 function review() {
   const items = selected();
   if (phase !== "ready" || !items.length) return;
-  $("proposal").textContent = count(items.length) + " ausgewählt. " +
-    (unknown(items) ? "Der tatsächliche Gewinn steht erst danach fest."
-    : "Du gewinnst voraussichtlich " + gain(items).replace(" ", "\u00a0") + " Speicherplatz.");
+  $("proposal").textContent = count(items.length) + " selected. " +
+    (unknown(items) ? "The space reclaimed will be shown after cleanup."
+    : "You could free up " + gain(items).replace(" ", "\u00a0") + ".");
   $("review").replaceChildren();
   for (const [key, entries] of groups) {
     const n = entries.filter((item) => chosen.has(item.id)).length;
@@ -359,10 +359,10 @@ function review() {
     row.append(labels[key], tag("strong","",String(n)));
     $("review").append(row);
   }
-  $("warning").textContent = "Gelöschte Dateien landen nicht im Papierkorb." +
-    (items.some((i) => i.category === "worktrees") ? " Worktrees werden mit allen Unterordnern entfernt." : "") +
-    (items.some((i) => i.category === "branches") ? " Branches werden nur lokal gelöscht." : "") +
-    (items.some((i) => i.category === "docker_images") ? " Lokale Docker-Images können unwiederbringlich verloren gehen." : "");
+  $("warning").textContent = "Deleted files bypass the trash. This cannot be undone." +
+    (items.some((i) => i.category === "worktrees") ? " Removing a worktree deletes its contents and may also delete its merged local branch." : "") +
+    (items.some((i) => i.category === "branches") ? " Only local branches will be deleted." : "") +
+    (items.some((i) => i.category === "docker_images") ? " Local Docker images may be lost permanently." : "");
   $("dialog").showModal();
 }
 
@@ -370,17 +370,17 @@ async function clean() {
   $("dialog").close();
   const items = selected();
   if (!items.length || phase !== "ready") return;
-  status("cleaning", "Auswahl wird geprüft und bereinigt …");
+  status("cleaning", "Checking your selection and cleaning up…");
   try {
     const report = await json("clean", {ids: items.map((i) => i.id)});
     const failures = report.results.filter((r) => !r.success);
     const names = new Map(items.map((i) => [i.id, i.path]));
-    const difference = bytes(Math.abs(report.gained)) + (report.gained < 0 ? " weniger frei" : " mehr frei");
-    notice((report.results.length - failures.length) + " bereinigt · " + difference, failures.length === report.results.length);
+    const difference = bytes(Math.abs(report.gained)) + (report.gained < 0 ? " less free space" : " more free space");
+    notice((report.results.length - failures.length) + " cleaned · " + difference, failures.length === report.results.length);
     if (failures.length) {
       const details = tag("details"), list = tag("ul");
       for (const r of failures) list.append(tag("li", "", names.get(r.id) + " – " + r.reason));
-      details.append(tag("summary", "", count(failures.length) + " übersprungen"), list);
+      details.append(tag("summary", "", count(failures.length) + " skipped"), list);
       $("notice").append(details);
     }
     disk(report.free);
@@ -389,7 +389,7 @@ async function clean() {
   } catch (error) {
     chosen.clear();
     notice(error.message, true);
-    status("error", "Bereinigung unterbrochen. Bitte neu scannen.");
+    status("error", "Cleanup interrupted. Scan again.");
   }
 }
 
@@ -401,8 +401,8 @@ async function historyView() {
     const rows = await json("history");
     if (!rows.length) {
       const empty = tag("div", "placeholder");
-      empty.append(icon("history"), tag("h2", "", "Noch keine Bereinigungen"),
-        tag("p", "", "Nach dem ersten Aufräumen siehst du hier, was entfernt oder übersprungen wurde."));
+      empty.append(icon("history"), tag("h2", "", "No cleanups yet"),
+        tag("p", "", "After your first cleanup, you'll see which items were removed or skipped."));
       panel.append(empty);
     }
     for (const row of rows) {
@@ -410,7 +410,7 @@ async function historyView() {
       const details = tag("div", "details");
       details.append(tag("span", "", row.path), tag("small", "", (labels[row.category] ?? row.category) + " · " + bytes(row.size) + " · " + row.reason));
       const outcome = tag("span", row.success ? "state" : "state skipped",
-        row.success ? "Bereinigt" : "Übersprungen");
+        row.success ? "Cleaned" : "Skipped");
       outcome.prepend(icon(row.success ? "check" : "lock"));
       item.append(tile(row.category), details, outcome, tag("time", "", date(row.time)));
       panel.append(item);
@@ -427,8 +427,8 @@ function addPath(target, value = "") {
   const input = tag("input");
   input.type = "text";
   input.value = value;
-  input.placeholder = info.windows ? "C:\\Projekte" : "/home/user/dev";
-  input.setAttribute("aria-label", target === "roots" ? "Projektordner" : "Geschützter Pfad");
+  input.placeholder = info.windows ? "C:\\Projects" : "/home/user/dev";
+  input.setAttribute("aria-label", target === "roots" ? "Project folder" : "Protected path");
   input.required = true;
   field.append(input);
   function action(name, title, handle) {
@@ -441,7 +441,7 @@ function addPath(target, value = "") {
     field.append(button);
   }
   if (preferences.pick_folder) {
-    action("folder", "Ordner wählen", async () => {
+    action("folder", "Choose folder", async () => {
       try {
         const {path} = await json("folder", {});
         if (path) input.value = path;
@@ -450,7 +450,7 @@ function addPath(target, value = "") {
       }
     });
   }
-  action("close", "Pfad entfernen", () => field.remove());
+  action("close", "Remove path", () => field.remove());
   $(target).append(field);
   if (!value) input.focus();
 }
@@ -478,7 +478,7 @@ async function settingsView() {
       input.name = key;
       input.value = days;
       const unit = tag("span");
-      input.oninput = () => { unit.textContent = input.valueAsNumber === 1 ? "Tag" : "Tage"; };
+      input.oninput = () => { unit.textContent = input.valueAsNumber === 1 ? "day" : "days"; };
       input.oninput();
       label.append(input, unit);
       $("ages").append(label);
@@ -503,7 +503,7 @@ async function saveSettings(event) {
     await json("settings", body);
     preferences = null;
     show("sweep");
-    notice("Einstellungen gespeichert.");
+    notice("Settings saved.");
     scan(true);
   } catch (error) {
     $("settingsError").textContent = error.message;

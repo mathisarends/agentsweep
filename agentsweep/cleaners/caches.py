@@ -16,7 +16,7 @@ class Caches(Base):
     def path(self, tool):
         raw = self.cmd.run(tool, *_TOOLS[tool][0]).strip()
         if not raw or len(raw.splitlines()) != 1:
-            raise ValueError("Cache-Pfad unbekannt")
+            raise ValueError("Unknown cache path")
         p = Path(raw)
         self.fs.check(p, self.cfg.cache_dirs, allow_root=True)
         if tool == "npm":
@@ -27,9 +27,9 @@ class Caches(Base):
     def inspect(self, tool):
         path = self.path(tool)
         tree = measure(path)
-        verdict = allow(" ".join((tool, *_TOOLS[tool][1])) + " · Größe vor Bereinigung")
+        verdict = allow(" ".join((tool, *_TOOLS[tool][1])) + " · size before cleanup")
         if tree.links:
-            verdict = protect("Verknüpfungen im Cache")
+            verdict = protect("Cache contains links")
         elif tree.risk:
             verdict = protect(tree.risk)
         return Item(
@@ -57,6 +57,6 @@ class Caches(Base):
 
     def execute(self, item):
         if self.path(item.tool) != Path(item.path):
-            raise ValueError("Cache-Pfad geändert")
+            raise ValueError("Cache path changed")
         self.cmd.run(item.tool, *_TOOLS[item.tool][1], timeout_seconds=1800)
-        return result(item, True, f"{item.tool} bereinigt")
+        return result(item, True, f"{item.tool} cleaned")

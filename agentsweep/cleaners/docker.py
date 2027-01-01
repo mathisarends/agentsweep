@@ -6,7 +6,7 @@ from datetime import datetime
 from agentsweep.paths import HOME, MACOS, WINDOWS
 from agentsweep.ports.interfaces import CommandRunner
 
-from .base import Base, Item, allow, old_enough, protect, result
+from .base import Base, Item, allow, day_count, old_enough, protect, result
 
 
 def _engine():
@@ -58,18 +58,18 @@ class DockerImages(Base):
         ):
             image, created, size, tags = line.split(" ", 3)
             if not re.fullmatch("sha256:[0-9a-f]{64}", image):
-                raise ValueError("Unbekannte Image-ID")
+                raise ValueError("Unknown image ID")
             date = datetime.fromisoformat(created)
             days = self.cfg.max_age_days.docker_images
             if image in used:
-                verdict = protect("Von einem Container referenziert")
+                verdict = protect("Referenced by a container")
             elif not old_enough(date, days):
-                verdict = protect("Image noch zu neu")
+                verdict = protect("Image too recent")
             else:
                 verdict = allow(
-                    f"Ungenutzt, mindestens {days} Tage alt. Lokale Builds können verloren gehen."
+                    f"Unused image, at least {day_count(days)} old. You may lose local builds."
                 )
-            name = ", ".join(json.loads(tags) or []) or "Ohne Tag"
+            name = ", ".join(json.loads(tags) or []) or "Untagged"
             items.append(
                 Item(
                     category=self.id,
@@ -85,7 +85,7 @@ class DockerImages(Base):
 
     def execute(self, item):
         docker(self.cmd, "image", "rm", "--no-prune", item.tool, timeout=600)
-        return result(item, True, "Image entfernt")
+        return result(item, True, "Image removed")
 
 
 class DockerBuildCache(Base):
@@ -105,8 +105,8 @@ class DockerBuildCache(Base):
         limit = self.cfg.docker.build_cache_limit_gb
         excess = max(0, total - limit * 10**9)
         amount = min(excess, reclaim)
-        reason = f"{total / 1e9:.2f} GB belegt, Limit {limit} GB"
-        verdict = allow(reason) if amount else protect(reason + " · nichts freizugeben")
+        reason = f"{total / 1e9:.2f} GB used, limit {limit} GB"
+        verdict = allow(reason) if amount else protect(reason + " · nothing to reclaim")
         # smelt: ignore[complexity/inline-aggregate-argument] -- repair after the open Docker changes are merged
         return [
             Item(
@@ -137,4 +137,4 @@ class DockerBuildCache(Base):
             "--force",
             timeout=1800,
         )
-        return result(item, True, "Build-Cache bereinigt")
+        return result(item, True, "Build cache cleaned")

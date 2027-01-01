@@ -15,29 +15,29 @@ from .paths import VOLUME_LABEL, WINDOWS
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="agentsweep", description="Lokale Entwicklungsdateien aufräumen"
+        prog="agentsweep", description="Clean up local development files"
     )
     sub = parser.add_subparsers(dest="command")
-    scan_args = sub.add_parser("scan", help="Nur lesen")
+    scan_args = sub.add_parser("scan", help="Scan without deleting anything")
     scan_args.add_argument("--json", action="store_true")
     scan_args.add_argument(
         "categories", nargs="*", help=", ".join(c.id for c in CATEGORIES)
     )
-    clean = sub.add_parser("clean", help="Vorschau und Bereinigung")
+    clean = sub.add_parser("clean", help="Preview and clean up selected categories")
     clean.add_argument(
         "categories", nargs="*", help=", ".join(c.id for c in CATEGORIES)
     )
     clean.add_argument("--all", action="store_true")
     clean.add_argument("--yes", action="store_true")
-    sub.add_parser("desktop", help="AgentSweep im eigenen Fenster öffnen")
+    sub.add_parser("desktop", help="Open AgentSweep in a desktop window")
     if WINDOWS:
-        sub.add_parser("compact-docker", help="Docker-Festplatte komprimieren")
+        sub.add_parser("compact-docker", help="Compact the Docker virtual disk")
     args = parser.parse_args()
     if args.command in {"scan", "clean"}:
         if set(args.categories) - {c.id for c in CATEGORIES}:
-            parser.error("Unbekannte Kategorie")
+            parser.error("Unknown category")
         if args.command == "clean" and args.all == bool(args.categories):
-            clean.error("Gültige Kategorien oder --all angeben")
+            clean.error("Specify valid categories or --all")
         args.categories = list(dict.fromkeys(args.categories))
     try:
         if args.command == "desktop":
@@ -76,25 +76,25 @@ async def _run(args, scan, clean):
         allowed = [i for i in items if i.verdict.allowed]
         allowed_size = sum(i.size for i in allowed)
         print(
-            f"\n{name} · {len(allowed)} von {len(items)} freigegeben · {size_text(allowed_size)}",
+            f"\n{name} · {len(allowed)} of {len(items)} eligible · {size_text(allowed_size)}",
             flush=True,
         )
         if name == "crx" and len(items) > 100:
             groups = Counter((i.verdict.allowed, i.verdict.reason) for i in items)
             for (ok, reason), count in groups.most_common(10):
-                print(f"  {'frei' if ok else 'geschützt'} · {count} · {reason}")
+                print(f"  {'eligible' if ok else 'protected'} · {count} · {reason}")
             print(
-                "  Einzelpfade über agentsweep scan crx --json oder die lokale Seite."
+                "  See individual paths with agentsweep scan crx --json or in the app."
             )
             continue
         for i in items:
             date = (
-                i.activity.astimezone().strftime("%d.%m.%Y %H:%M")
+                i.activity.astimezone().strftime("%Y-%m-%d %H:%M")
                 if i.activity
                 else "-"
             )
-            label = "frei" if i.verdict.allowed else "geschützt"
-            shared = f" + {size_text(i.shared)} verlinkt" if i.shared else ""
+            label = "eligible" if i.verdict.allowed else "protected"
+            shared = f" + {size_text(i.shared)} linked" if i.shared else ""
             print(
                 f"  {label}  {i.path}  {size_text(i.size)}{shared}  {date}  {i.verdict.reason}",
                 flush=True,
@@ -106,15 +106,17 @@ async def _run(args, scan, clean):
     deletable = [i for i in scan.items.values() if i.verdict.allowed]
     selected = unique(deletable)
     if not selected:
-        print("Keine löschbaren Einträge.")
+        print("No items eligible for cleanup.")
         return 0
     estimate = sum(i.estimated_c for i in selected)
     print(
-        f"\n{len(selected)} Einträge · {size_text(estimate)} geschätzt ({VOLUME_LABEL}, ohne Docker, uv, pnpm und Hardlinks)"
+        f"\n{len(selected)} {'item' if len(selected) == 1 else 'items'} · {size_text(estimate)} estimated ({VOLUME_LABEL}, excluding Docker, uv, pnpm and hard links)"
     )
     if args.command == "scan":
         return 0
-    if not args.yes and input("Dauerhaft aufräumen? [j/N] ").strip().lower() not in (
+    if not args.yes and input(
+        "Permanently delete the selected items? [y/N] "
+    ).strip().lower() not in (
         "j",
         "ja",
         "y",
@@ -128,9 +130,9 @@ async def _run(args, scan, clean):
             continue
         print(f"{item.path} · {outcome.reason}")
     print(
-        f"{sum(r.success for r in report.results)} bereinigt · {sum(not r.success for r in report.results)} übersprungen"
+        f"{sum(r.success for r in report.results)} cleaned · {sum(not r.success for r in report.results)} skipped"
     )
-    print(f"Gewinn ({VOLUME_LABEL}): {size_text(report.gained)}")
+    print(f"Space reclaimed ({VOLUME_LABEL}): {size_text(report.gained)}")
     any_skipped = any(not i.success for i in report.results)
     return int(any_skipped)
 
