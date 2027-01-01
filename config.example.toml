@@ -1,3 +1,5 @@
+# Beispiel für Windows. Unter macOS oder Linux stattdessen den eigenen
+# Projektordner eintragen, etwa /Users/anna/dev oder /home/anna/dev.
 roots = ["C:/code"]
 protected = []
 profile_dirs = []

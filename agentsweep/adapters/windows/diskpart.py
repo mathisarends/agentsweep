@@ -4,10 +4,10 @@ import subprocess
 from pathlib import Path
 
 from agentsweep.cleaners.docker import docker
-from agentsweep.config import LOCAL
 from agentsweep.domain.models import size_text
+from agentsweep.paths import LOCAL
 
-from .system import plain
+from ..system import plain
 
 DISK = LOCAL / "Docker/wsl/disk/docker_data.vhdx"
 

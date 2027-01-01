@@ -31,6 +31,8 @@ class Caches(Base):
         verdict = allow(" ".join((tool, *TOOLS[tool][1])) + " · Größe vor Bereinigung")
         if tree.links:
             verdict = protect("Verknüpfungen im Cache")
+        elif tree.risk:
+            verdict = protect(tree.risk)
         return Item(
             category=self.id,
             path=str(path),

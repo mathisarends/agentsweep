@@ -5,24 +5,27 @@ import subprocess
 import sys
 from collections import Counter
 
-from .adapters.windows.system import Commands, Processes, WindowsFS
+from .adapters.system import Commands, LocalFS, Processes
 from .app.services import CleanService, ScanService, unique
 from .cleaners.browser_profiles import BrowserProfiles
 from .cleaners.builds import Builds
 from .cleaners.caches import Caches
-from .cleaners.crx import ChromiumPackages
 from .cleaners.deps import Dependencies
 from .cleaners.docker import DockerBuildCache, DockerImages
 from .cleaners.worktrees import Worktrees
 from .config import Config
 from .domain.models import size_text
+from .paths import VOLUME_LABEL, WINDOWS
+
+if WINDOWS:
+    from .cleaners.crx import ChromiumPackages
 
 CATEGORIES = (
     Worktrees,
     Dependencies,
     Builds,
     BrowserProfiles,
-    ChromiumPackages,
+    *((ChromiumPackages,) if WINDOWS else ()),
     DockerImages,
     DockerBuildCache,
     Caches,
@@ -30,7 +33,7 @@ CATEGORIES = (
 
 
 def services(cfg):
-    fs = WindowsFS(cfg)
+    fs = LocalFS(cfg)
     processes = Processes()
     cmd = Commands()
     scan = ScanService([cls(cfg, fs, processes, cmd) for cls in CATEGORIES])
@@ -77,7 +80,7 @@ async def run(args, scan, clean):
         return 0
     estimate = sum(i.estimated_c for i in selected)
     print(
-        f"\n{len(selected)} Einträge · {size_text(estimate)} auf C: geschätzt (ohne Docker, uv, pnpm und Hardlinks)"
+        f"\n{len(selected)} Einträge · {size_text(estimate)} geschätzt ({VOLUME_LABEL}, ohne Docker, uv, pnpm und Hardlinks)"
     )
     if args.command == "scan":
         return 0
@@ -96,13 +99,13 @@ async def run(args, scan, clean):
     print(
         f"{sum(r.success for r in report.results)} bereinigt · {sum(not r.success for r in report.results)} übersprungen"
     )
-    print(f"Gewinn auf C: {size_text(report.gained)}")
+    print(f"Gewinn ({VOLUME_LABEL}): {size_text(report.gained)}")
     return int(any(not i.success for i in report.results))
 
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="agentsweep", description="Agent-Reste auf Windows aufräumen"
+        prog="agentsweep", description="Lokale Entwicklungsdateien aufräumen"
     )
     sub = parser.add_subparsers(dest="command")
     scan_args = sub.add_parser("scan", help="Nur lesen")
@@ -116,7 +119,9 @@ def main():
     )
     clean.add_argument("--all", action="store_true")
     clean.add_argument("--yes", action="store_true")
-    sub.add_parser("compact-docker", help="Docker-Festplatte komprimieren")
+    sub.add_parser("desktop", help="AgentSweep im eigenen Fenster öffnen")
+    if WINDOWS:
+        sub.add_parser("compact-docker", help="Docker-Festplatte komprimieren")
     args = parser.parse_args()
     if args.command in {"scan", "clean"}:
         if set(args.categories) - {c.id for c in CATEGORIES}:
@@ -125,15 +130,20 @@ def main():
             clean.error("Gültige Kategorien oder --all angeben")
         args.categories = list(dict.fromkeys(args.categories))
     try:
+        if args.command == "desktop":
+            from .desktop import main as launch
+
+            return launch()
         if args.command == "compact-docker":
             from .adapters.windows.diskpart import compact
 
             return compact(Commands())
-        scan, cleaner = services(Config.load())
+        cfg = Config.load()
+        scan, cleaner = services(cfg)
         if args.command is None:
             from .web.server import serve
 
-            return serve(scan, cleaner)
+            return serve(scan, cleaner, cfg)
         return asyncio.run(run(args, scan, cleaner))
     except (
         ValueError,
