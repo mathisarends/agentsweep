@@ -48,11 +48,11 @@ def _store(values: dict[str, object], old: Config) -> Config:
         for root in set(new.roots) - set(old.roots):
             plain(root)
             if root == root.parent or not root.is_dir():
-                raise ValueError(f"Bitte einen Projektordner wählen: {root}")
+                raise ValueError(f"Choose a project folder: {root}")
         new.save(old)
     except ValidationError as exc:
         raise SettingsRejected(
-            "Absolute Pfade ohne .. und ganze Tage angeben."
+            "Use absolute paths without .. and enter whole days."
         ) from exc
     except (OSError, ValueError) as exc:
         raise SettingsRejected(str(exc)) from exc

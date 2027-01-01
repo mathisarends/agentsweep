@@ -62,11 +62,11 @@ class Branches(Base):
             if ref == local(target):
                 continue
             if ref in used:
-                verdict = protect(f"In {used[ref]} ausgecheckt")
+                verdict = protect(f"Checked out in {used[ref]}")
             elif ref in contained:
-                verdict = allow(f"Vollständig in {name} enthalten")
+                verdict = allow(f"Fully merged into {name}")
             else:
-                verdict = protect(f"Nicht in {name} enthalten")
+                verdict = protect(f"Not merged into {name}")
             items.append(
                 Item(
                     category=self.id,
@@ -85,4 +85,4 @@ class Branches(Base):
 
     def execute(self, item):
         delete_branch(self.cmd, item.repo, item.tool)
-        return result(item, True, f"Branch gelöscht ({item.fingerprint[:7]})")
+        return result(item, True, f"Branch deleted ({item.fingerprint[:7]})")

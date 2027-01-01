@@ -37,7 +37,7 @@ def local_server(app: FastAPI) -> Iterator[tuple[str, Thread]]:
             while not server.started:
                 thread.join(0.01)
                 if not thread.is_alive():
-                    raise RuntimeError("Lokaler Server konnte nicht starten.")
+                    raise RuntimeError("Could not start the local server.")
             yield address, thread
         finally:
             server.should_exit = True
@@ -48,7 +48,7 @@ def serve(config: Config) -> None:
     session = Session.start()
     with local_server(create_app(session, config)) as (address, thread):
         url = session.url(address)
-        print(f"AgentSweep · {url}\nZum Beenden Strg+C", flush=True)
+        print(f"AgentSweep · {url}\nPress Ctrl+C to quit", flush=True)
         webbrowser.open(url)
         while thread.is_alive():
             thread.join(0.5)

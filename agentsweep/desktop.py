@@ -42,8 +42,8 @@ def main():
             "AgentSweep",
             html=(
                 '<meta charset="utf-8"><body style="font:16px system-ui;padding:5vw">'
-                "<h2>Die Konfiguration ist ungültig</h2>"
-                f"<p>Bitte {escape(str(CONFIG))} prüfen und AgentSweep neu starten.</p>"
+                "<h2>Invalid configuration</h2>"
+                f"<p>Check {escape(str(CONFIG))} and restart AgentSweep.</p>"
                 f'<pre style="white-space:pre-wrap">{escape(str(exc))}</pre>'
             ),
             **options,

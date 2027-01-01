@@ -33,14 +33,14 @@ class Examples:
                 path=str(path),
                 size=size,
                 category=self.id,
-                verdict=allow("Test") if allowed else protect("Projekt in Verwendung"),
+                verdict=allow("Test") if allowed else protect("Project in use"),
             )
 
     async def verify(self, item):
         return item.verdict
 
     async def clean(self, item):
-        return result(item, True, "Entfernt")
+        return result(item, True, "Removed")
 
 
 @pytest.fixture
@@ -59,7 +59,7 @@ def launch_browser(pw):
     except Error as exc:
         if "Executable doesn't exist" not in str(exc):
             raise
-        pytest.skip("Für den UI-Test bitte Playwright Chromium installieren.")
+        pytest.skip("Install Playwright Chromium to run the UI test.")
 
 
 @contextmanager
@@ -88,7 +88,7 @@ def test_review_overlap_history_and_settings(default_settings, tmp_path, monkeyp
                     (tmp_path / "active", 100, False),
                 ),
                 builds,
-                Examples("docker_images", ("<strong>lokal</strong>", 100, True)),
+                Examples("docker_images", ("<strong>local</strong>", 100, True)),
             ]
         )
         return scan, CleanService(scan, LocalFS(cfg), tmp_path / "log.jsonl")
@@ -106,11 +106,13 @@ def test_review_overlap_history_and_settings(default_settings, tmp_path, monkeyp
     ):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(session.url(address))
+        assert page.locator("html").get_attribute("lang") == "en"
+        assert page.get_by_role("heading", name="Free up disk space").is_visible()
         page.locator("#deps .row input").check()
         assert page.locator("#clean").is_disabled()
         page.locator("#rescan").click()
         page.wait_for_selector('#status[data-phase="stopped"]')
-        assert page.locator("#selection").inner_text() == "0 Einträge"
+        assert page.locator("#selection").inner_text() == "0 items"
         assert page.locator("#deps .row input").is_disabled()
         page.locator("#rescan").click()
         page.wait_for_selector('#status[data-phase="ready"]')
@@ -122,15 +124,16 @@ def test_review_overlap_history_and_settings(default_settings, tmp_path, monkeyp
         assert page.locator("#gain").inner_text() == "900 KB"
         page.locator("#worktrees .row input").check()
         assert page.locator("#deps .entry input:enabled").count() == 0
-        assert page.locator("#selection").inner_text() == "1 Eintrag"
+        assert page.locator("#selection").inner_text() == "1 item"
         assert page.locator("#gain").inner_text() == "2 MB"
         page.locator("#selectAll").click()
-        assert page.locator("#selection").inner_text() == "2 Einträge"
+        assert page.locator("#selection").inner_text() == "2 items"
         assert page.locator("#gain").inner_text() == "2 MB"
         page.locator("#docker_images .row button").click()
         assert "<strong>" in page.locator("#docker_images .entry").inner_text()
         page.locator("#clean").click()
-        assert "Docker-Images" in page.locator("#warning").inner_text()
+        assert "This cannot be undone" in page.locator("#warning").inner_text()
+        assert "Docker images" in page.locator("#warning").inner_text()
         page.keyboard.press("Escape")
         assert not (tmp_path / "log.jsonl").exists()
         page.locator("#docker_images .row input").uncheck()
@@ -148,7 +151,7 @@ def test_review_overlap_history_and_settings(default_settings, tmp_path, monkeyp
         page.locator("#rescan").click()
         page.wait_for_selector("#deps .row input:enabled")
         page.locator("#settingsLink").click()
-        page.locator('#roots [title="Ordner wählen"]').click()
+        page.locator('#roots [title="Choose folder"]').click()
         page.wait_for_function(
             'expected => document.querySelector("#roots input").value === expected',
             arg=str(project),

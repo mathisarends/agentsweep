@@ -41,7 +41,7 @@ class Config(Model):
             or any(c in str(p) for c in ("\0", "\n", "\r"))
             for p in paths
         ):
-            raise ValueError("Nur absolute lokale Pfade ohne .. sind erlaubt")
+            raise ValueError("Use absolute local paths without ..")
         return paths
 
     @property
@@ -64,7 +64,7 @@ class Config(Model):
             doc = tomlkit.parse(CONFIG.read_text("utf-8-sig"))
             if Config.model_validate(doc.unwrap()) != previous:
                 raise ValueError(
-                    "Konfiguration wurde extern geändert. Bitte neu starten."
+                    "Configuration changed externally. Restart AgentSweep."
                 )
         old, new = previous.model_dump(), self.model_dump()
         for key in ("roots", "protected"):
@@ -77,7 +77,7 @@ class Config(Model):
                 if days != old["max_age_days"][category]:
                     doc["max_age_days"][category] = days
         if Config.model_validate(doc.unwrap()) != self:
-            raise ValueError("Die Einstellungen konnten nicht übernommen werden.")
+            raise ValueError("Could not apply settings.")
         CONFIG.parent.mkdir(parents=True, exist_ok=True)
         out = tempfile.NamedTemporaryFile(
             dir=CONFIG.parent, mode="w", encoding="utf-8", delete=False

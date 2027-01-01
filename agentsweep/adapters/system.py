@@ -18,12 +18,12 @@ from agentsweep.paths import BROWSER_ROOTS, CONFIG, LOG, MACOS, VOLUME, WINDOWS
 
 def plain(p: Path):
     if not p.is_absolute() or ".." in p.parts or _has_windows_alias(p):
-        raise ValueError(f"Unsicherer Pfad {p}")
+        raise ValueError(f"Unsafe path {p}")
     for parent in (*reversed(p.parents), p):
         if linked(os.lstat(extended(parent))):
-            raise ValueError(f"Verknüpfung im Pfad {parent}")
+            raise ValueError(f"Link in path {parent}")
     if p.resolve(strict=True) != p:
-        raise ValueError(f"Abweichender Zielpfad {p}")
+        raise ValueError(f"Target path mismatch {p}")
 
 
 def extended(p: Path):
@@ -83,9 +83,9 @@ def _measure(p: Path, worktree: bool) -> Tree:
         check_cancelled()
         s = os.lstat(path)
         if linked(s):
-            raise ValueError("Ordner wurde durch eine Verknüpfung ersetzt")
+            raise ValueError("A link replaced the folder")
         if not WINDOWS and (s.st_dev != directory_device or s.st_uid != os.geteuid()):
-            raise ValueError("Anderer Eigentümer oder eingebundener Datenträger")
+            raise ValueError("Different owner or mounted volume")
         digest.update(
             os.fsencode(
                 str((rel, s.st_ino, 0 if worktree and not rel else s.st_mtime_ns))
@@ -99,7 +99,7 @@ def _measure(p: Path, worktree: bool) -> Tree:
                 key = rel + e.name
                 info = e.stat(follow_symlinks=False)
                 if _foreign_or_special(info):
-                    total.risk = "Fremde Datei oder Spezialdatei"
+                    total.risk = "Different owner or special file"
                 if (
                     at_worktree_root
                     and name == ".git"
@@ -108,18 +108,18 @@ def _measure(p: Path, worktree: bool) -> Tree:
                 ):
                     continue
                 if name in {".git", ".hg", ".svn"}:
-                    total.risk = "Enthält ein Repository"
+                    total.risk = "Contains a repository"
                 if name == ".env" or (
                     name.startswith(".env.")
                     and name not in {".env.example", ".env.template", ".env.sample"}
                 ):
-                    total.risk = "Enthält eine .env-Datei"
+                    total.risk = "Contains a .env file"
                 if linked(info):
                     total.links = True
                     digest.update(str((key, info.st_mtime_ns, "link")).encode())
                 elif e.is_dir(follow_symlinks=False):
                     if not WINDOWS and info.st_dev != directory_device:
-                        raise ValueError("Enthält einen eingebundenen Datenträger")
+                        raise ValueError("Contains a mounted volume")
                     if worktree and name in {
                         ".venv",
                         "node_modules",
@@ -178,21 +178,21 @@ class LocalFS:
 
     def check(self, path, roots, *, allow_root=False, file=False):
         if not any(path.is_relative_to(r) and (allow_root or path != r) for r in roots):
-            raise ValueError("Außerhalb der erlaubten Wurzeln")
+            raise ValueError("Outside the allowed roots")
         if any(_overlap(path, r) for r in self.protected):
-            raise ValueError("Geschützter Pfad")
+            raise ValueError("Protected path")
         plain(path)
         if not WINDOWS and (
             path.stat().st_uid != os.geteuid()
             or path.is_mount()
             or any(m.is_relative_to(path) for m in mount_points())
         ):
-            raise ValueError("Fremder Pfad oder Einhängepunkt")
+            raise ValueError("Different owner or mount point")
         if file:
             if not path.is_file():
-                raise ValueError("Keine reguläre Datei")
+                raise ValueError("Not a regular file")
         elif not path.is_dir() or path.parent == path:
-            raise ValueError("Kein zulässiger Ordner")
+            raise ValueError("Folder not allowed")
 
     def remove(self, path):
         def make_writable_and_retry(fn, name, error):
@@ -289,7 +289,7 @@ class Commands:
         suffix = ".cmd" if name in {"npm", "pnpm"} else ".exe"
         exe = shutil.which(name + suffix if WINDOWS else name)
         if not exe:
-            raise RuntimeError(f"{name} nicht installiert")
+            raise RuntimeError(f"{name} is not installed")
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         _restore_system_libraries(env)
         if name == "docker":

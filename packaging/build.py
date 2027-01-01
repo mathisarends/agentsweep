@@ -82,7 +82,7 @@ def windows():
     wix = shutil.which("wix") or DIST / "wix/wix.exe"
     if not Path(wix).is_file():
         raise SystemExit(
-            "WiX fehlt. Bitte dotnet tool install wix --tool-path dist/wix --version 5.0.2 ausführen."
+            "WiX is missing. Run dotnet tool install wix --tool-path dist/wix --version 5.0.2."
         )
     target = DIST / f"AgentSweep-{VERSION}-windows-{ARCH}.msi"
     run(
@@ -150,7 +150,7 @@ def linux():
             "libxcb-render-util0, libxcb-randr0, libxcb-shape0, libxcb-xkb1, "
             "libxcomposite1, libxdamage1, libxrandr2, libxtst6, libgbm1, "
             "libcups2 | libcups2t64, libasound2 | libasound2t64\n"
-            "Recommends: git\nDescription: Lokale Speicherbereinigung für Entwicklungsprojekte\n",
+            "Recommends: git\nDescription: Local disk cleanup for development projects\n",
             encoding="utf8",
         )
         run("dpkg-deb", "--root-owner-group", "--build", stage, target)

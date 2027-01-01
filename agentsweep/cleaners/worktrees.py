@@ -9,6 +9,7 @@ from .base import (
     Folder,
     activity,
     allow,
+    day_count,
     delete_branch,
     discover,
     generated,
@@ -90,14 +91,14 @@ class Worktrees(Folder):
             (d for path, d in _linked_worktrees(self.cmd, repo) if p == path), None
         )
         if not data or "prunable" in data:
-            raise ValueError("Worktree nicht registriert")
+            raise ValueError("Worktree is not registered")
         if "locked" in data:
-            raise ValueError("Worktree gesperrt")
+            raise ValueError("Worktree locked")
         if "detached" in data or not data.get("branch", "").startswith("refs/heads/"):
-            raise ValueError("Detached HEAD ohne aktiven Branch")
+            raise ValueError("Detached HEAD with no active branch")
         head = data["HEAD"]
         if git(self.cmd, repo, "rev-parse", "--verify", data["branch"]).strip() != head:
-            raise ValueError("Commit nicht über Branch erreichbar")
+            raise ValueError("No branch points to this commit or a descendant")
         if (
             Path(
                 git(
@@ -110,7 +111,7 @@ class Worktrees(Folder):
             )
             != repo / ".git"
         ):
-            raise ValueError("Worktree gehört zu einem anderen Repository")
+            raise ValueError("Worktree belongs to another repository")
         target, contained = merged(self.cmd, repo)
         return head, data["branch"], target if data["branch"] in contained else ""
 
@@ -125,9 +126,7 @@ class Worktrees(Folder):
             "--ignore-submodules=none",
         )
         if changes:
-            raise ValueError(
-                f"{changes.count(chr(0))} geänderte oder unversionierte Dateien"
-            )
+            raise ValueError(f"Modified or untracked files: {changes.count(chr(0))}")
         known = {}
         ignored = git(
             self.cmd, p, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"
@@ -137,7 +136,7 @@ class Worktrees(Folder):
                 continue
             path = p / name
             if not path.is_relative_to(p) or ".." in path.parts:
-                raise ValueError("Unbekannte ignorierte Datei")
+                raise ValueError("Unrecognized ignored file")
             if path.parent.name == "__pycache__" and path.suffix == ".pyc":
                 continue
             parent = p
@@ -153,11 +152,11 @@ class Worktrees(Folder):
                     if known[parent]:
                         break
             else:
-                raise ValueError(f"Ignorierte Datei {name}")
+                raise ValueError(f"Ignored file {name}")
 
     def criteria(self, p, repo, tree):
         if tree.links:
-            raise ValueError("Verknüpfungen im Worktree")
+            raise ValueError("Links in worktree")
         head, branch, target = self.state(p, repo)
         state = head + branch + target
         date = activity(self.cmd, p, self.cfg.roots)
@@ -167,16 +166,20 @@ class Worktrees(Folder):
             return date, protect(str(exc)), state
         days = self.cfg.max_age_days.worktrees
         if not old_enough(date, days):
-            return date, protect(f"In den letzten {days} Tagen aktiv"), state
+            return date, protect(f"Active within the last {day_count(days)}"), state
         if self.processes.busy(p):
-            return date, protect("Prozess verwendet den Worktree"), state
+            return date, protect("A process is using this worktree"), state
         fate = (
-            f"in {target.removeprefix('refs/remotes/')} enthalten, "
-            "Branch wird mitgelöscht"
+            f"merged into {target.removeprefix('refs/remotes/')}, "
+            "branch will also be deleted"
             if target
-            else "Branch bleibt erhalten"
+            else "branch will be kept"
         )
-        return date, allow(f"Sauber, {fate}, seit {days} Tagen inaktiv"), state
+        return (
+            date,
+            allow(f"Clean, {fate}, inactive for at least {day_count(days)}"),
+            state,
+        )
 
     def move(self, p, tmp, item):
         git(self.cmd, item.repo, "worktree", "move", str(p), str(tmp))
@@ -184,7 +187,7 @@ class Worktrees(Folder):
     def dispose(self, tmp, item):
         head, branch, target = self.state(tmp, item.repo)
         if not item.fingerprint.endswith(head + branch + target):
-            raise ValueError("Branch hat sich geändert")
+            raise ValueError("Branch changed")
         self.status(tmp)
         git(self.cmd, item.repo, "worktree", "remove", str(tmp))
         if not target:
@@ -193,5 +196,5 @@ class Worktrees(Folder):
         try:
             delete_branch(self.cmd, item.repo, branch)
         except Exception:
-            return f"Entfernt, Branch {name} blieb erhalten"
-        return f"Entfernt samt Branch {name} ({head[:7]})"
+            return f"Removed worktree, kept branch {name}"
+        return f"Removed worktree and branch {name} ({head[:7]})"

@@ -2,7 +2,7 @@
   <Package Name="AgentSweep" Manufacturer="AgentSweep" Version="$(Version)"
            UpgradeCode="5624610E-443B-4A00-A9D7-9FAB7C61F914" Scope="perUser">
     <SummaryInformation Description="AgentSweep" />
-    <MajorUpgrade DowngradeErrorMessage="Eine neuere Version von AgentSweep ist bereits installiert." />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of AgentSweep is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="AgentSweep.ico" SourceFile="dist\build\AgentSweep.ico" />
     <Property Id="ARPPRODUCTICON" Value="AgentSweep.ico" />

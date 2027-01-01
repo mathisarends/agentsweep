@@ -8,7 +8,7 @@ from agentsweep.features.settings.application import (
 )
 
 LOCKED = Conflict(
-    SettingsLocked, detail="Ein Vorgang läuft noch. Bitte erneut speichern."
+    SettingsLocked, detail="Another operation is in progress. Try saving again later."
 )
 REJECTED = Error(
     error=SettingsRejected, status=400, code="settings_rejected", detail=str

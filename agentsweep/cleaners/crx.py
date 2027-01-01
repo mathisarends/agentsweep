@@ -34,21 +34,21 @@ def catalog(stream):
             0,
             8,
         ):
-            raise ValueError("Unbekanntes Erweiterungsmanifest")
+            raise ValueError("Unrecognized extension manifest")
         data = json.loads(archive.read(manifest))
         if not (
             data.get("manifest_version") in (2, 3)
             and data.get("name")
             and data.get("version")
         ):
-            raise ValueError("Kein Erweiterungsmanifest")
+            raise ValueError("Missing extension manifest")
         files = set()
         dirs = set()
         for entry in archive.infolist():
             name = entry.filename.rstrip("/")
             parts = name.split("/")
             if any(not x or x in {".", ".."} or "\\" in x or ":" in x for x in parts):
-                raise ValueError("Ungültiger Paketpfad")
+                raise ValueError("Invalid package path")
             for i in range(1, len(parts)):
                 dirs.add("/".join(parts[:i]))
             (dirs if entry.is_dir() else files).add(name)
@@ -59,19 +59,19 @@ def catalog(stream):
 
 def package(path, info):
     if linked(info) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise ValueError("Verknüpftes Paket")
+        raise ValueError("Linked package")
     with open(extended(path), "rb") as stream:
         if not os.path.samestat(info, os.fstat(stream.fileno())):
-            raise ValueError("Paket ausgetauscht")
+            raise ValueError("Package replaced")
         head = stream.read(12)
         if not head.startswith(b"Cr24\x03\0\0\0"):
             return None
         length = struct.unpack_from("<I", head, 8)[0]
         if not 0 < length <= 1024 * 1024:
-            raise ValueError("Ungültiger CRX-Header")
+            raise ValueError("Invalid CRX header")
         header = stream.read(length)
         if stream.read(4) != b"PK\x03\x04":
-            raise ValueError("Kein ZIP im CRX-Paket")
+            raise ValueError("CRX package has no ZIP archive")
         stream.seek(-22, 2)
         magic, disk, start, count, n, size, offset, comment = struct.unpack(
             "<4s4H2IH", stream.read(22)
@@ -82,7 +82,7 @@ def package(path, info):
             or not 0 < size <= 4 * 1024 * 1024
             or length + 12 + offset + size + 22 != info.st_size
         ):
-            raise ValueError("Unvollständiges CRX-Paket")
+            raise ValueError("Incomplete CRX package")
         stream.seek(length + 12 + offset)
         key = hashlib.sha256(header + stream.read(size)).hexdigest()
         return key, shared((catalog, key), lambda: catalog(stream))
@@ -98,7 +98,7 @@ def layout(path):
     folder = path / "CRX_INSTALL"
     s = os.lstat(extended(folder))
     if linked(s) or not stat.S_ISDIR(s.st_mode):
-        raise ValueError("Unsicherer Installationsordner")
+        raise ValueError("Unsafe installation folder")
     return path / entries[0]
 
 
@@ -133,7 +133,7 @@ class ChromiumPackages(Base):
     def refresh(self, item):
         current = self.inspect(Path(item.path))
         if current is None:
-            raise ValueError("Kein bekanntes CRX-Paket mehr")
+            raise ValueError("No longer a recognized CRX package")
         return current
 
     def inspect(self, path, *, original=None):
@@ -141,7 +141,7 @@ class ChromiumPackages(Base):
         name = original or path.name
         staged = bool(STAGE.fullmatch(name))
         if path.parent != config.TEMP or not (staged or DOWNLOAD.fullmatch(name)):
-            raise ValueError("Außerhalb des temporären Paketbereichs")
+            raise ValueError("Outside the temporary package directory")
         self.fs.check(path, (config.TEMP,), file=not staged)
         archive = layout(path) if staged else path
         if archive is None:
@@ -160,10 +160,10 @@ class ChromiumPackages(Base):
         def record(rel, s):
             nonlocal size, latest
             if linked(s):
-                raise ValueError("Verknüpfung im Installationsordner")
+                raise ValueError("Link in installation folder")
             if not stat.S_ISDIR(s.st_mode):
                 if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1:
-                    raise ValueError("Keine eigenständige Datei")
+                    raise ValueError("Not a standalone file")
                 size += s.st_size
             latest = max(latest, s.st_mtime, s.st_birthtime)
             digest.update(
@@ -183,7 +183,7 @@ class ChromiumPackages(Base):
                     or child.lower().startswith(".env.")
                     or linked(s)
                 ):
-                    raise ValueError("Geschützter Inhalt im Installationsordner")
+                    raise ValueError("Protected content in installation folder")
                 if stat.S_ISDIR(s.st_mode) and child_rel in dirs:
                     visit(sub, child_rel + "/")
                 elif stat.S_ISREG(s.st_mode) and child_rel in files:
@@ -191,7 +191,7 @@ class ChromiumPackages(Base):
                         check_unused(sub)
                     record(child_rel, s)
                 else:
-                    raise ValueError("Zusätzliche Datei im Installationsordner")
+                    raise ValueError("Extra file in installation folder")
 
         record(archive.name if staged else name, info)
         if staged:
@@ -199,11 +199,11 @@ class ChromiumPackages(Base):
             visit(path / "CRX_INSTALL", "")
         date = datetime.fromtimestamp(latest, UTC)
         days = self.cfg.max_age_days.crx
-        kind = "Entpacktes CRX-Paket" if staged else "Temporärer CRX-Download"
+        kind = "Unpacked CRX package" if staged else "Temporary CRX download"
         verdict = (
             allow(kind)
             if old_enough(date, days)
-            else protect("Chromium-Paket noch zu neu")
+            else protect("Chromium package too recent")
         )
         return Item(
             category=self.id,
@@ -227,7 +227,7 @@ class ChromiumPackages(Base):
                 or not moved.verdict.allowed
                 or moved.fingerprint != item.fingerprint
             ):
-                raise ValueError("Paket beim Umbenennen verändert")
+                raise ValueError("Package changed during rename")
             if item.tool == "download":
                 os.unlink(extended(tmp))
             else:
@@ -236,7 +236,7 @@ class ChromiumPackages(Base):
             if os.path.lexists(extended(tmp)):
                 os.rename(extended(tmp), extended(path))
             raise
-        return result(item, True, "Temporäres Chromium-Paket entfernt")
+        return result(item, True, "Removed temporary Chromium package")
 
 
 def children(path: Path) -> list[str]:

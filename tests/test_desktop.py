@@ -146,7 +146,7 @@ async def test_history_uses_latest_complete_records(settings, tmp_path):
         "time": "2026-01-01",
         "size": 1,
         "category": "deps",
-        "result": {"success": True, "reason": "Entfernt"},
+        "result": {"success": True, "reason": "Removed"},
     }
     with log.open("wb") as file:
         file.write(b"\xff" * (1024 * 1024) + b"\n")
@@ -271,12 +271,12 @@ def test_nested_mounts_and_aliased_protection(tmp_path, monkeypatch):
     )
     cfg = Config(roots=(tmp_path,))
     assert discover(cfg) == (output,)
-    with pytest.raises(ValueError, match="Einhängepunkt"):
+    with pytest.raises(ValueError, match="mount point"):
         LocalFS(cfg).check(output, cfg.roots)
     alias = tmp_path / "alias"
     alias.symlink_to(output, target_is_directory=True)
     protected = Config(roots=cfg.roots, protected=(alias / "safe",))
-    with pytest.raises(ValueError, match="Geschützter Pfad"):
+    with pytest.raises(ValueError, match="Protected path"):
         LocalFS(protected).check(output, cfg.roots)
 
 
@@ -284,7 +284,7 @@ def test_mac_protection_handles_spelling_variants(tmp_path, monkeypatch):
     monkeypatch.setattr(system, "MACOS", True)
     protected = tmp_path / "BU\u0308RO/output"
     fs = LocalFS(Config(roots=(tmp_path,), protected=(protected,)))
-    with pytest.raises(ValueError, match="Geschützter Pfad"):
+    with pytest.raises(ValueError, match="Protected path"):
         fs.check(tmp_path / "Büro", (tmp_path,))
     other = tmp_path / "Büro-alt"
     other.mkdir()

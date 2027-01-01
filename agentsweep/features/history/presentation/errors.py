@@ -6,5 +6,5 @@ UNREADABLE = Error(
     error=HistoryUnreadable,
     status=500,
     code="history_unreadable",
-    detail="Das Protokoll ist nicht lesbar.",
+    detail="Could not read the cleanup log.",
 )
