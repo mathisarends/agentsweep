@@ -25,7 +25,7 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run --no-sync smelt style sync --check --active
-      - run: uv run --no-sync smelt check
+      - run: uv run --no-sync smelt check --strict-coverage
       - run: uv run --no-sync ruff check --no-fix --no-fix-only
       - run: uv run --no-sync ruff format --check
       - run: uv run --no-sync fastapi-canon check
