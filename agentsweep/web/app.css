@@ -215,6 +215,7 @@ input[type=checkbox]:indeterminate::after { content: ""; width: 9px; height: 2px
 }
 .tile svg { width: 21px; height: 21px; }
 .worktrees { --ink: #e36436; --bg: #fff0e8; }
+.branches { --ink: #5f8f1d; --bg: #eef7dc; }
 .deps { --ink: #7950db; --bg: #f0ebff; }
 .builds { --ink: #cf850d; --bg: #fff5dc; }
 .browser_profiles { --ink: #099777; --bg: #def8ef; }

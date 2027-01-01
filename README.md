@@ -1,6 +1,6 @@
 # AgentSweep
 
-AgentSweep findet ungenutzte Git-Worktrees, Projektabhängigkeiten, Build-Ordner, temporäre Browserprofile, Docker-Images und Caches auf Windows, macOS und Linux. Unter Windows kommen Installationsreste von Chromium-Erweiterungen hinzu.
+AgentSweep findet ungenutzte Git-Worktrees, bereits gemergte Branches, Projektabhängigkeiten, Build-Ordner, temporäre Browserprofile, Docker-Images und Caches auf Windows, macOS und Linux. Unter Windows kommen Installationsreste von Chromium-Erweiterungen hinzu.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/agentsweep-dark.png">
@@ -79,7 +79,7 @@ Mit `uv run agentsweep scan crx` lässt sich diese Kategorie einzeln prüfen. Be
 ## Bereinigen
 
 ```powershell
-uv run agentsweep clean worktrees deps
+uv run agentsweep clean worktrees branches deps
 uv run agentsweep clean builds browser_profiles
 uv run agentsweep clean docker_images docker_build_cache caches
 ```
@@ -89,6 +89,8 @@ Unter Windows ist zusätzlich `uv run agentsweep clean crx` verfügbar. Jeder Be
 Vor jedem Eingriff prüft agentsweep die Kriterien und vergleicht den Scan mit dem aktuellen Zustand. Bei Ordnern umfasst der Vergleich Namen, Datei-IDs, Größen, Linkanzahl und Änderungszeiten. Er ist kein Inhaltsvergleich. Ein temporärer Name im selben Elternverzeichnis verhindert die Löschung bei fehlgeschlagenem Umbenennen. Bei Fehlern versucht agentsweep, den ursprünglichen Namen wiederherzustellen. Bereits entfernte Dateien können dabei nicht zurückgeholt werden.
 
 Worktrees werden über Git verschoben und ohne Force entfernt. Unbekannte ignorierte Dateien, lokale Änderungen, Detached HEAD, gesperrte Worktrees und Reparse Points im Worktree verhindern die Entfernung. Verknüpfungen innerhalb normaler Ausgabeordner werden selbst entfernt, ihr Ziel bleibt erhalten. Die Prozessprüfung verwendet Programmdatei, Arbeitsverzeichnis und Befehlszeile der lesbaren Prozesse.
+
+Die Kategorie `branches` löscht lokale Branches, deren Commits vollständig im Standardbranch von `origin` liegen, also in `origin/HEAD` oder ersatzweise `origin/main` beziehungsweise `origin/master`. Der lokale Standardbranch und in einem Worktree ausgecheckte Branches bleiben erhalten. Ist der Branch eines freigegebenen Worktrees bereits enthalten, entfernt AgentSweep ihn zusammen mit dem Worktree. Maßgeblich ist der lokal bekannte Stand, ein vorheriges `git fetch --prune` bringt ihn auf den neuesten. Per Squash oder Rebase gemergte Branches erkennt die Prüfung nicht, sie bleiben wie alle Branches mit eigenen Commits geschützt. Repositories ohne `origin` erscheinen in dieser Kategorie nicht. Remote-Branches werden nie gelöscht.
 
 Die Größen sind Schätzungen in dezimalen Einheiten. Mehrfach verlinkte Dateien erscheinen separat. Ein ausgewählter Worktree umfasst seine Ausgabeordner. Die Kategorien dürfen daher nicht einfach addiert werden. Bei Paket-Caches ist die angezeigte Größe der Bestand vor `uv cache prune`, `npm cache clean --force` oder `pnpm store prune`. Die Werkzeuge entscheiden, wie viel sie entfernen. Das Protokoll enthält die Ergebnisse und die gemessene Änderung des freien Platzes in Bytes. Andere Schreibvorgänge können die Differenz beeinflussen.
 

@@ -121,6 +121,54 @@ def git(cmd: CommandRunner, repo: Path, *args: str, ok=(0,)) -> str:
     )
 
 
+ORIGIN = "refs/remotes/origin/"
+
+
+def merged(cmd: CommandRunner, repo: Path) -> tuple[str, frozenset[str]]:
+    """The default branch of origin and the local branches it already contains."""
+    return shared((merged, cmd, repo), lambda: _merged(cmd, repo))
+
+
+def _merged(cmd: CommandRunner, repo: Path) -> tuple[str, frozenset[str]]:
+    refs = {}
+    for line in git(
+        cmd,
+        repo,
+        "for-each-ref",
+        "--format=%(refname) %(symref)",
+        *(ORIGIN + name for name in ("HEAD", "main", "master")),
+    ).splitlines():
+        name, _, link = line.partition(" ")
+        refs[name] = link
+    # A repository created with git init has no origin/HEAD until a clone
+    # or git remote set-head writes one.
+    target = refs.get(ORIGIN + "HEAD") or next(
+        (ORIGIN + name for name in ("main", "master") if ORIGIN + name in refs), ""
+    )
+    if not target.startswith(ORIGIN):
+        return "", frozenset()
+    names = git(
+        cmd,
+        repo,
+        "for-each-ref",
+        "--merged",
+        target,
+        "--format=%(refname)",
+        "refs/heads",
+    )
+    # The local default branch is contained in its remote most of the time.
+    return target, frozenset(names.split()) - {local(target)}
+
+
+def local(target: str) -> str:
+    return "refs/heads/" + target.removeprefix(ORIGIN)
+
+
+def delete_branch(cmd: CommandRunner, repo: Path, ref: str) -> None:
+    # Git itself refuses a branch that a worktree, rebase or bisect uses.
+    git(cmd, repo, "branch", "-D", "--", ref.removeprefix("refs/heads/"))
+
+
 def repo_for(p, roots):
     for parent in p.parents:
         if not any(parent.is_relative_to(root) for root in roots):
@@ -310,7 +358,7 @@ class Folder(Base):
             raise FileExistsError(f"Ziel existiert bereits: {tmp}")
         os.rename(extended(p), extended(tmp))
 
-    def dispose(self, tmp, item):
+    def dispose(self, tmp, item) -> str | None:
         self.fs.remove(tmp)
 
     def execute(self, item):
@@ -323,7 +371,7 @@ class Folder(Base):
             tree = measure(tmp, worktree=self.id == "worktrees")
             if not item.fingerprint.startswith(tree.fingerprint) or tree.risk:
                 raise ValueError("Ordner beim Umbenennen verändert")
-            self.dispose(tmp, item)
+            reason = self.dispose(tmp, item)
         except Exception as exc:
             if tmp.exists():
                 try:
@@ -333,4 +381,4 @@ class Folder(Base):
                         f"{exc}. Wiederherstellung fehlgeschlagen, siehe {tmp} ({rollback})"
                     ) from exc
             raise
-        return result(item, True, "Entfernt")
+        return result(item, True, reason or "Entfernt")

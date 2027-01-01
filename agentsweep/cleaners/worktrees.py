@@ -9,9 +9,11 @@ from .base import (
     Folder,
     activity,
     allow,
+    delete_branch,
     discover,
     generated,
     git,
+    merged,
     old_enough,
     plain,
     protect,
@@ -20,25 +22,30 @@ from .base import (
 type Record = tuple[Path, dict[str, str]]
 
 
-def records(cmd: CommandRunner, repo: Path) -> tuple[Record, ...]:
-    return shared((records, cmd, repo), lambda: tuple(_records(cmd, repo)))
+def listing(cmd: CommandRunner, repo: Path) -> tuple[Record, ...]:
+    """Every worktree of a repository, the main one first."""
+    return shared((listing, cmd, repo), lambda: tuple(_listing(cmd, repo)))
 
 
-def _records(cmd: CommandRunner, repo: Path) -> Iterator[Record]:
+def _listing(cmd: CommandRunner, repo: Path) -> Iterator[Record]:
     raw = git(cmd, repo, "worktree", "list", "--porcelain", "-z")
-    main, *linked = raw.split("\0\0")
-    # Git can walk up to an enclosing repository when it finds an invalid
-    # .git directory in a fixture or a package cache.
-    if Path(main.split("\0", 1)[0].removeprefix("worktree ")) != repo:
-        return
-    for record in linked:
+    for n, record in enumerate(raw.split("\0\0")):
         if not record:
             continue
         data = {}
         for line in record.split("\0"):
             key, _, value = line.partition(" ")
             data[key] = value
-        yield Path(data["worktree"]), data
+        path = Path(data["worktree"])
+        # Git can walk up to an enclosing repository when it finds an invalid
+        # .git directory in a fixture or a package cache.
+        if not n and path != repo:
+            return
+        yield path, data
+
+
+def records(cmd: CommandRunner, repo: Path) -> tuple[Record, ...]:
+    return listing(cmd, repo)[1:]
 
 
 PY_CACHES = {".pytest_cache", ".mypy_cache", ".ruff_cache"}
@@ -104,7 +111,8 @@ class Worktrees(Folder):
             != repo / ".git"
         ):
             raise ValueError("Worktree gehört zu einem anderen Repository")
-        return head + data["branch"]
+        target, contained = merged(self.cmd, repo)
+        return head, data["branch"], target if data["branch"] in contained else ""
 
     def status(self, p):
         changes = git(
@@ -150,7 +158,8 @@ class Worktrees(Folder):
     def criteria(self, p, repo, tree):
         if tree.links:
             raise ValueError("Verknüpfungen im Worktree")
-        state = self.state(p, repo)
+        head, branch, target = self.state(p, repo)
+        state = head + branch + target
         date = activity(self.cmd, p, self.cfg.roots)
         try:
             self.status(p)
@@ -161,17 +170,29 @@ class Worktrees(Folder):
             return date, protect(f"In den letzten {days} Tagen aktiv"), state
         if self.processes.busy(p):
             return date, protect("Prozess verwendet den Worktree"), state
-        return (
-            date,
-            allow(f"Sauber, Branch bleibt erhalten, seit {days} Tagen inaktiv"),
-            state,
+        fate = (
+            f"in {target.removeprefix('refs/remotes/')} enthalten, "
+            "Branch wird mitgelöscht"
+            if target
+            else "Branch bleibt erhalten"
         )
+        return date, allow(f"Sauber, {fate}, seit {days} Tagen inaktiv"), state
 
     def move(self, p, tmp, item):
         git(self.cmd, item.repo, "worktree", "move", str(p), str(tmp))
 
     def dispose(self, tmp, item):
-        if not item.fingerprint.endswith(self.state(tmp, item.repo)):
+        head, branch, target = self.state(tmp, item.repo)
+        if not item.fingerprint.endswith(head + branch + target):
             raise ValueError("Branch hat sich geändert")
         self.status(tmp)
         git(self.cmd, item.repo, "worktree", "remove", str(tmp))
+        if not target:
+            return None
+        name = branch.removeprefix("refs/heads/")
+        try:
+            delete_branch(self.cmd, item.repo, branch)
+        except Exception:
+            # The worktree is already gone. Report what remains.
+            return f"Entfernt, Branch {name} blieb erhalten"
+        return f"Entfernt samt Branch {name} ({head[:7]})"
