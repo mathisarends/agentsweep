@@ -1,0 +1,27 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="AgentSweep" Manufacturer="AgentSweep" Version="$(Version)"
+           UpgradeCode="5624610E-443B-4A00-A9D7-9FAB7C61F914" Scope="perUser">
+    <SummaryInformation Description="AgentSweep" />
+    <MajorUpgrade DowngradeErrorMessage="Eine neuere Version von AgentSweep ist bereits installiert." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AgentSweep.ico" SourceFile="dist\build\AgentSweep.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AgentSweep.ico" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLDIR" Name="AgentSweep" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu" Guid="51743F1D-0F22-49F3-91B4-6272644D708B">
+        <Shortcut Id="LaunchAgentSweep" Name="AgentSweep"
+                  Target="[INSTALLDIR]AgentSweep.exe" WorkingDirectory="INSTALLDIR" Icon="AgentSweep.ico" />
+        <RegistryValue Root="HKCU" Key="Software\AgentSweep" Name="Installed"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="App">
+      <ComponentRef Id="StartMenu" />
+      <Files Directory="INSTALLDIR" Include="$(Bundle)\**" />
+    </Feature>
+  </Package>
+</Wix>

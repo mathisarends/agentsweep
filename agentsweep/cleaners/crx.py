@@ -15,9 +15,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from agentsweep import config
-from agentsweep.adapters.windows.system import check_unused, extended, linked, plain
+from agentsweep.adapters.system import extended, linked, plain
+from agentsweep.adapters.windows.system import check_unused
 from agentsweep.domain.models import Item, allow, protect, result
-from agentsweep.domain.snapshot import snapshot
+from agentsweep.domain.snapshot import check_cancelled, snapshot
 
 from .base import Base, old_enough
 
@@ -137,6 +138,7 @@ class ChromiumPackages(Base):
                 if DOWNLOAD.fullmatch(e.name) or STAGE.fullmatch(e.name)
             )
             for batch in batched(paths, 256, strict=False):
+                check_cancelled()
                 jobs = [pool.submit(copy_context().run, self.inspect, p) for p in batch]
                 for path, job in zip(batch, jobs, strict=True):
                     try:
@@ -154,6 +156,7 @@ class ChromiumPackages(Base):
         return current
 
     def inspect(self, path, *, original=None):
+        check_cancelled()
         name = original or path.name
         staged = bool(STAGE.fullmatch(name))
         if path.parent != config.TEMP or not (staged or DOWNLOAD.fullmatch(name)):

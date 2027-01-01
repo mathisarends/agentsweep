@@ -4,34 +4,84 @@ import secrets
 import shutil
 import socket
 import webbrowser
+from contextlib import aclosing, contextmanager
 from pathlib import Path
-from threading import Timer
+from threading import Thread
 
 import uvicorn
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, Response, StreamingResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi_canon import Application, ErrorOptions, Feature, Router
+from pydantic import ValidationError
 
+from agentsweep.adapters.system import plain
 from agentsweep.app.services import CleanService, ScanService
+from agentsweep.config import Config
 from agentsweep.domain.models import Report
+from agentsweep.paths import CONFIG, VOLUME, VOLUME_LABEL, WINDOWS
 from agentsweep.web.errors import Busy, busy, invalid_selection, protected_entry
-from agentsweep.web.schemas import Disk, Selection
+from agentsweep.web.schemas import Disk, Selection, Settings
 
 router = Router()
 
 
+WEB = Path(__file__).parent
+ASSETS = {
+    "/app.css": "text/css",
+    "/app.js": "application/javascript",
+    "/mark.svg": "image/svg+xml",
+    "/inter.woff2": "font/woff2",
+}
+
+
+def recent(log, limit=100):
+    """Bound reads even after a cleanup with many thousands of entries."""
+    try:
+        with log.open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, 2) - 1024 * 1024))
+            lines = stream.read().splitlines()
+    except FileNotFoundError:
+        return []
+    rows = []
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+            rows.append(
+                {
+                    "time": row["time"],
+                    "path": row["path"],
+                    "category": row["category"],
+                    "size": row["size"],
+                    "success": row["result"]["success"],
+                    "reason": row["result"]["reason"],
+                }
+            )
+        except (ValueError, KeyError, TypeError):
+            continue
+        if len(rows) == limit:
+            break
+    return rows
+
+
 @router.get("/", response_class=HTMLResponse)
 async def index() -> HTMLResponse:
-    return HTMLResponse(Path(__file__).with_name("index.html").read_text("utf-8"))
+    return HTMLResponse((WEB / "index.html").read_text("utf-8"))
 
 
 @router.get("/disk")
 async def disk(request: Request) -> Disk:
     clean: CleanService = request.app.state.clean
     scan: ScanService = request.app.state.scan
+    cfg = request.app.state.cfg
     return Disk(
         free=clean.fs.free(),
-        total=shutil.disk_usage("C:/").total,
+        total=shutil.disk_usage(VOLUME).total,
+        volume=VOLUME_LABEL,
+        windows=WINDOWS,
+        settings=cfg is not None,
+        missing_roots=cfg is not None
+        and bool(cfg.roots)
+        and not any(r.is_dir() for r in cfg.roots),
         categories=list(scan.cleaners),
     )
 
@@ -47,16 +97,17 @@ async def start(request: Request) -> StreamingResponse:
     async def stream():
         complete = False
         try:
-            async for category, items in scan.scan():
-                yield (
-                    json.dumps(
-                        {
-                            "category": category,
-                            "items": [i.model_dump(mode="json") for i in items],
-                        }
+            async with aclosing(scan.scan()) as batches:
+                async for category, items in batches:
+                    yield (
+                        json.dumps(
+                            {
+                                "category": category,
+                                "items": [i.model_dump(mode="json") for i in items],
+                            }
+                        )
+                        + "\n"
                     )
-                    + "\n"
-                )
             complete = True
         finally:
             if not complete:
@@ -76,6 +127,95 @@ async def clean_items(request: Request, body: Selection) -> Report:
         return await clean.clean(body.ids)
 
 
+@router.get("/history")
+async def history(request: Request) -> list[dict]:
+    clean = request.app.state.clean
+    try:
+        return await asyncio.to_thread(recent, clean.log)
+    except OSError as exc:
+        raise HTTPException(500, "Das Protokoll ist nicht lesbar.") from exc
+
+
+@router.get("/settings")
+async def settings(request: Request) -> dict:
+    cfg = request.app.state.cfg
+    scan = request.app.state.scan
+    pick_folder = request.app.state.pick_folder
+    if cfg is None:
+        raise HTTPException(404, "Not Found")
+    return {
+        "roots": cfg.roots,
+        "protected": cfg.protected,
+        "max_age_days": {
+            key: value
+            for key, value in cfg.max_age_days.model_dump().items()
+            if key in scan.cleaners
+        },
+        "config": CONFIG,
+        "pick_folder": pick_folder is not None,
+    }
+
+
+@router.post("/folder")
+async def folder(request: Request) -> dict:
+    pick_folder = request.app.state.pick_folder
+    if pick_folder is None:
+        raise HTTPException(404, "Not Found")
+    return {"path": await asyncio.to_thread(pick_folder)}
+
+
+@router.post("/settings")
+async def save_settings(request: Request, body: Settings) -> dict:
+    state = request.app.state
+    lock = state.lock
+    cfg = state.cfg
+
+    if cfg is None:
+        raise HTTPException(404, "Not Found")
+    # A settings save aborts the tab's running scan. Its stream can still
+    # be unwinding when the new request arrives on a different connection.
+    try:
+        await asyncio.wait_for(lock.acquire(), timeout=1)
+    except TimeoutError as exc:
+        raise HTTPException(
+            409, "Ein Vorgang läuft noch. Bitte erneut speichern."
+        ) from exc
+    try:
+        values = cfg.model_dump()
+        values["roots"] = tuple(dict.fromkeys(body.roots))
+        values["protected"] = tuple(dict.fromkeys(body.protected))
+        values["max_age_days"].update(body.max_age_days)
+        try:
+            new = Config.model_validate(values)
+            for root in set(new.roots) - set(cfg.roots):
+                plain(root)
+                if root == root.parent or not root.is_dir():
+                    raise ValueError(f"Bitte einen Projektordner wählen: {root}")
+            await asyncio.to_thread(new.save, cfg)
+        except ValidationError as exc:
+            raise HTTPException(
+                400, "Absolute Pfade ohne .. und ganze Tage angeben."
+            ) from exc
+        except (OSError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        log = state.clean.log
+        state.scan.items.clear()
+        state.scan, state.clean = state.services(new)
+        state.clean.log = log
+        state.cfg = new
+    finally:
+        lock.release()
+    return await settings(request)
+
+
+@router.get("/{name}")
+async def asset(name: str) -> FileResponse:
+    if "/" + name not in ASSETS:
+        raise HTTPException(404, "Not Found")
+    return FileResponse(WEB / name, media_type=ASSETS["/" + name])
+
+
 feature = Feature(name="agentsweep", routers=[router])
 
 
@@ -88,15 +228,19 @@ def _build_app(*, token: str | None = None, host: str | None = None) -> FastAPI:
         if not host or not token:
             return Response(status_code=403)
         headers = request.headers
+        path = request.url.path
         supplied = (
             request.query_params.get("token", "")
-            if request.url.path == "/"
+            if path == "/"
             else headers.get("x-agentsweep-token", "")
         )
         if (
             headers.getlist("host") != [host]
             or headers.getlist("origin") not in ([], ["http://" + host])
-            or not secrets.compare_digest(supplied.encode(), token.encode())
+            or (
+                path not in ASSETS
+                and not secrets.compare_digest(supplied.encode(), token.encode())
+            )
         ):
             return Response(status_code=403)
         response = await call_next(request)
@@ -105,7 +249,8 @@ def _build_app(*, token: str | None = None, host: str | None = None) -> FastAPI:
                 "Cache-Control": "no-store",
                 "Referrer-Policy": "no-referrer",
                 "X-Content-Type-Options": "nosniff",
-                "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             }
         )
         return response
@@ -120,26 +265,56 @@ def _build_app(*, token: str | None = None, host: str | None = None) -> FastAPI:
     ).build(app)
 
 
-def create_app(scan, clean, token, host):
+def create_app(scan, clean, token, host, *, cfg=None, pick_folder=None):
+    from agentsweep.cli import services
+
     app = _build_app(token=token, host=host)
+    app.state.services = services
     app.state.lock = asyncio.Lock()
     app.state.scan = scan
     app.state.clean = clean
+    app.state.cfg = cfg
+    app.state.pick_folder = pick_folder
     return app
 
 
-def serve(scan, clean):
+@contextmanager
+def local_server(scan, clean, **options):
     token = secrets.token_urlsafe(32)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         host = "127.0.0.1:" + str(sock.getsockname()[1])
-        app = create_app(scan, clean, token, host)
-        url = f"http://{host}/?token={token}"
-        print(f"agentsweep · {url}\nZum Beenden Strg+C")
+        app = create_app(scan, clean, token, host, **options)
         server = uvicorn.Server(
             uvicorn.Config(
-                app, access_log=False, proxy_headers=False, log_level="warning"
+                app,
+                access_log=False,
+                proxy_headers=False,
+                log_level="warning",
+                log_config=None,
+                ws="none",
+                loop="asyncio",
+                http="h11",
             )
         )
-        Timer(0.6, webbrowser.open, args=[url]).start()
-        server.run(sockets=[sock])
+        thread = Thread(
+            target=server.run, kwargs={"sockets": [sock]}, name="AgentSweep"
+        )
+        thread.start()
+        try:
+            while not server.started:
+                thread.join(0.01)
+                if not thread.is_alive():
+                    raise RuntimeError("Lokaler Server konnte nicht starten.")
+            yield f"http://{host}/?token={token}", thread
+        finally:
+            server.should_exit = True
+            thread.join()
+
+
+def serve(scan, clean, cfg):
+    with local_server(scan, clean, cfg=cfg) as (url, thread):
+        print(f"AgentSweep · {url}\nZum Beenden Strg+C", flush=True)
+        webbrowser.open(url)
+        while thread.is_alive():
+            thread.join(0.5)

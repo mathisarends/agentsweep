@@ -4,8 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from agentsweep.adapters.system import LocalFS
 from agentsweep.adapters.windows.diskpart import compact
-from agentsweep.adapters.windows.system import WindowsFS
 from agentsweep.app.services import CleanService, ScanService
 from agentsweep.cleaners.caches import Caches
 from agentsweep.cleaners.docker import ENGINE, DockerBuildCache, DockerImages
@@ -14,7 +14,7 @@ from agentsweep.config import Config
 
 def harness(cls, tmp_path, cmd):
     cfg = Config(roots=(tmp_path,), cache_dirs=(tmp_path / "cache",))
-    fs = WindowsFS(cfg)
+    fs = LocalFS(cfg)
     scan = ScanService([cls(cfg, fs, None, cmd)])
 
     async def read():

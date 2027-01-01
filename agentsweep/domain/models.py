@@ -4,6 +4,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from agentsweep.paths import on_volume
+
 
 def now():
     return datetime.now(UTC)
@@ -41,13 +43,14 @@ class Item(Model):
     @computed_field
     @property
     def estimated_c(self) -> int:
-        if not self.verdict.allowed or not self.path.lower().startswith("c:"):
-            return 0
-        if self.category.startswith("docker_") or (
-            self.category == "caches" and self.tool != "npm"
+        """Historical JSON key. Estimate for the displayed volume."""
+        if (
+            not self.verdict.allowed
+            or self.category.startswith("docker_")
+            or (self.category == "caches" and self.tool != "npm")
         ):
             return 0
-        return self.size
+        return self.size if on_volume(self.path) else 0
 
 
 class CleanResult(Model):

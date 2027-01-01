@@ -3,9 +3,21 @@ import json
 import re
 from datetime import datetime
 
+from agentsweep.paths import HOME, MACOS, WINDOWS
+
 from .base import Base, Item, allow, old_enough, protect, result
 
-ENGINE = "npipe:////./pipe/dockerDesktopLinuxEngine"
+
+def _engine():
+    if WINDOWS:
+        return "npipe:////./pipe/dockerDesktopLinuxEngine"
+    elif MACOS and (HOME / ".docker/run/docker.sock").exists():
+        return f"unix://{HOME}/.docker/run/docker.sock"
+    else:
+        return "unix:///var/run/docker.sock"
+
+
+ENGINE = _engine()
 
 
 def docker(cmd, *args, timeout=60):

@@ -5,10 +5,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from agentsweep.adapters.windows.system import extended, linked, measure, plain
+from agentsweep.adapters.system import extended, linked, measure, mount_points, plain
 from agentsweep.config import BROWSER_ROOTS, Config
 from agentsweep.domain.models import Item, allow, now, protect, result
-from agentsweep.domain.snapshot import during_scan
+from agentsweep.domain.snapshot import check_cancelled, during_scan
 from agentsweep.ports.interfaces import CommandRunner, FileSystem, ProcessTable
 
 OUTPUTS = {".venv", "node_modules", ".next", "dist", "target"}
@@ -69,6 +69,7 @@ def discover(cfg):
 def _discover(cfg):
     """Walk only project trees. Never enter generated content or a reparse point."""
     seen = set()
+    mounts = mount_points()
     for root in cfg.roots:
         protected = tuple(
             r
@@ -81,6 +82,7 @@ def _discover(cfg):
             continue
         pending = [root]
         while pending:
+            check_cancelled()
             p = pending.pop()
             if p in seen or any(p.is_relative_to(r) for r in protected):
                 continue
@@ -93,6 +95,8 @@ def _discover(cfg):
                         ):
                             continue
                         sub = p / e.name
+                        if sub in mounts:
+                            continue
                         if e.name == ".git" or e.name in OUTPUTS:
                             yield sub
                         elif not e.name.startswith(".agentsweep-"):
@@ -107,7 +111,7 @@ def git(cmd, repo, *args, ok=(0,)):
         "-c",
         "core.fsmonitor=false",
         "-c",
-        "core.hooksPath=NUL",
+        f"core.hooksPath={os.devnull}",
         "-c",
         "core.longpaths=true",
         "-C",
@@ -139,6 +143,7 @@ def activity(cmd, repo, roots):
     latest = index.stat().st_mtime
     checked = set()
     for record in git(cmd, repo, "ls-files", "-v", "-z").split("\0"):
+        check_cancelled()
         if not record:
             continue
         if not record.startswith("H "):
@@ -295,6 +300,8 @@ class Folder(Base):
         return date, allow(f"Projekt seit mindestens {days} Tagen inaktiv"), str(repo)
 
     def move(self, p, tmp, item):
+        if os.path.lexists(extended(tmp)):
+            raise FileExistsError(f"Ziel existiert bereits: {tmp}")
         os.rename(extended(p), extended(tmp))
 
     def dispose(self, tmp, item):

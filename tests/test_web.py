@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 
 from agentsweep.app.services import CleanService, InvalidSelection, ScanService
 from agentsweep.domain.models import Item, Report, protect
+from agentsweep.paths import VOLUME_LABEL, WINDOWS
 from agentsweep.web.server import _build_app, create_app
 
 HOST = "127.0.0.1:8000"
@@ -42,6 +43,10 @@ def test_error_contracts():
     }
     assert contracts == {
         "/": set(),
+        "/history": set(),
+        "/settings": set(),
+        "/folder": set(),
+        "/{name}": set(),
         "/disk": set(),
         "/scan": {(409, "busy")},
         "/clean": {(409, "busy"), (400, "invalid_selection"), (400, "protected_entry")},
@@ -113,7 +118,15 @@ def test_disk_response(monkeypatch):
         async with client_for(app) as client:
             response = await client.get("/disk")
             assert response.status_code == 200
-            assert response.json() == {"free": 5, "total": 10, "categories": ["crx"]}
+            assert response.json() == {
+                "free": 5,
+                "total": 10,
+                "categories": ["crx"],
+                "volume": VOLUME_LABEL,
+                "windows": WINDOWS,
+                "settings": False,
+                "missing_roots": False,
+            }
 
     asyncio.run(check())
 

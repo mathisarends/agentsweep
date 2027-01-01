@@ -1,4 +1,3 @@
-import _winapi
 import asyncio
 import json
 import os
@@ -14,7 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from playwright.async_api import async_playwright
 
 from agentsweep import config
-from agentsweep.adapters.windows.system import WindowsFS, extended
+from agentsweep.adapters.system import LocalFS, extended
 from agentsweep.cli import services
 from agentsweep.config import Ages, Config
 from agentsweep.domain.models import Item, allow
@@ -132,6 +131,7 @@ def test_cache_requires_signature_and_main_repo_ownership(workspace, project):
 
 
 def test_junction_long_path_readonly_and_hardlink(workspace, project):
+    _winapi = pytest.importorskip("_winapi")
     target = project.parent / "untouched"
     target.mkdir()
     file = target / "data"
@@ -155,10 +155,15 @@ def test_junction_long_path_readonly_and_hardlink(workspace, project):
 
 
 def test_path_escape_and_protection(project):
-    fs = WindowsFS(Config(roots=(project,), protected=(project / "keep",)))
+    fs = LocalFS(Config(roots=(project,), protected=(project / "keep",)))
     outside = project.parent / "outside"
     outside.mkdir()
-    _winapi.CreateJunction(str(outside), str(project / "link"))
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(project / "link"))
+    else:
+        (project / "link").symlink_to(outside, target_is_directory=True)
     for path in [
         outside,
         project,
@@ -222,7 +227,7 @@ def test_rename_failure_skips_item(workspace, project, monkeypatch):
 
 def test_default_browser_paths_cannot_be_enabled():
     for p in config.BROWSER_ROOTS:
-        fs = WindowsFS(Config(roots=(p.parent,), profile_dirs=(p,)))
+        fs = LocalFS(Config(roots=(p.parent,), profile_dirs=(p,)))
         with pytest.raises(ValueError, match="Geschützter Pfad"):
             fs.check(p / "browser-runtime-chrome-realtest", (p,))
 
@@ -245,6 +250,8 @@ def profile_processes(monkeypatch):
 def test_unreadable_browser_protects_profile(workspace, project, profile_processes):
     profile(project)
     browser = Mock()
+    if sys.platform != "win32":
+        browser.uids.return_value.real = os.geteuid()
     browser.name.return_value = "msedge.exe"
     browser.exe.return_value = "msedge.exe"
     browser.cwd.return_value = ""

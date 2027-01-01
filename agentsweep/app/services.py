@@ -2,9 +2,9 @@ import asyncio
 import json
 from pathlib import Path
 
-from agentsweep.config import LOG
 from agentsweep.domain.models import Item, Report, now, protect, result
 from agentsweep.domain.snapshot import Snapshot, snapshot
+from agentsweep.paths import LOG
 from agentsweep.ports.interfaces import Cleaner, FileSystem
 
 
@@ -38,7 +38,8 @@ class ScanService:
 
     async def scan(self, categories=None):
         self.items = {}
-        token = snapshot.set(Snapshot())
+        session = Snapshot()
+        token = snapshot.set(session)
         try:
             tasks = [
                 asyncio.create_task(self.module(self.cleaners[k]))
@@ -46,10 +47,19 @@ class ScanService:
             ]
         finally:
             snapshot.reset(token)
-        for task in asyncio.as_completed(tasks):
-            category, items = await task
-            self.items.update({i.id: i for i in items})
-            yield category, items
+        complete = False
+        try:
+            for task in asyncio.as_completed(tasks):
+                category, items = await task
+                self.items.update({i.id: i for i in items})
+                yield category, items
+            complete = True
+        finally:
+            if not complete:
+                session.stopped.set()
+                for task in tasks:
+                    task.cancel()
+                self.items = {}
 
 
 def unique(items):
