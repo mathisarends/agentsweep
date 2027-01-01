@@ -1,0 +1,137 @@
+# Smelt House Style 0.43.0. `smelt style sync` writes this file.
+# Keep your changes in smelt.yml.
+
+# Smelt House Style
+# Opt in through extends. Keep project-specific choices in smelt.yml.
+version: 6
+
+rules:
+  api/prefer-facade-import: on
+  api/reexport-convention: {mode: all}
+
+  complexity/duplicate-function: on
+  complexity/excess-attribute-depth: on
+  complexity/excess-boolean-nesting: on
+  complexity/excess-boolean-terms: {max: 4}
+  complexity/excess-branch-statements: on
+  complexity/excess-comprehension-steps: {max: 1}
+  complexity/excess-constructor-decisions: {max: 2}
+  complexity/excess-constructor-parameters: on
+  complexity/excess-positional-parameters: {max: 3}
+  complexity/forbidden-generator-unpacking: on
+  complexity/forbidden-nested-conditional: on
+  complexity/inline-aggregate-argument: on
+  complexity/inline-await-argument: on
+  complexity/inline-comprehension-argument: on
+  complexity/inline-conditional-argument: on
+  complexity/unused-definition: on
+
+  idioms/bundled-instance-assignment: on
+  idioms/conditional-dict-unpacking: on
+  idioms/duplicate-narrowing-assert: on
+  idioms/fallback-on-falsy-value: on
+  idioms/forbidden-broad-suppress: on
+  idioms/inline-dict-lookup: on
+  idioms/loop-invariant-collection: on
+  idioms/prefer-explicit-else: on
+  idioms/prefer-match-type-dispatch: {style: match, min_branches: 2}
+  idioms/redundant-getattr: on
+  idioms/redundant-name-alias: on
+
+  layout/callee-before-caller: on
+  layout/definition-order: {constants_first: true}
+  layout/duplicate-module-prefix: on
+  layout/excess-module-name-parts: {max: 3}
+  layout/file-name-convention: {yaml_extension: yml}
+  layout/forbidden-comment: on
+  layout/forbidden-docstring: {except: [interfaces], attribute_readers: []}
+  layout/forbidden-nested-class: on
+  layout/import-style-convention: {style: relative, max_relative_level: 1}
+  layout/misplaced-local-helper: on
+  layout/misplaced-module-logger: on
+  layout/misplaced-private-constant: on
+  layout/misplaced-static-helper: on
+  layout/module-docstring-convention: {mode: forbid}
+  layout/module-logger-name-convention: {name: logger}
+  layout/module-name-convention:
+    private_modules: forbid
+    forbidden_names: [utils, util, helpers, helper, common, misc, shared, stuff]
+  layout/redundant-comment: on
+  layout/redundant-module-name: on
+
+  meta/empty-project-rule-scope: on
+  meta/empty-project-rule-target: on
+  meta/missing-tool-suppression-reason: on
+  meta/prefer-inline-suppression: on
+  meta/unknown-project-rule-package: on
+  meta/unused-project-rule-exclusion: on
+
+  modeling/anonymous-dict-return: on
+  modeling/anonymous-tuple-record: {min_items: 3}
+  modeling/dataclass-field-mutation: on
+  modeling/duplicate-class-name: on
+  modeling/excess-literal-key-lookups: on
+  modeling/forbidden-class-affix: {affixes: [Base, Abstract, Impl]}
+  modeling/implicit-duration-unit: on
+  modeling/missing-dataclass-option: {required: [frozen, slots]}
+  modeling/mutable-field-in-frozen-dataclass: on
+  modeling/mutually-exclusive-boolean-parameters: on
+  modeling/parallel-mapping-fields: on
+  modeling/parallel-record-fields: on
+  modeling/prefer-domain-exception: on
+  modeling/prefer-error-name: on
+  modeling/prefer-project-base-class: on
+  modeling/prefer-str-enum-alias: on
+  modeling/prefer-str-enum-discriminator: on
+  modeling/prefer-str-enum-dispatch: on
+  modeling/redundant-str-enum-value: on
+  modeling/str-enum-value-convention: {mode: explicit}
+
+  pydantic/mutable-field-in-frozen-model: on
+  pydantic/prefer-copy-replace: on
+  pydantic/prefer-model: on
+  pydantic/prefer-secret-type: on
+  pydantic/type-adapter-naming-convention: on
+
+  tests/bundled-exception-cases: on
+  tests/duplicate-test-double: on
+  tests/echoed-expectation: on
+  tests/elapsed-time-assertion: on
+  tests/excess-patches: {max: 2}
+  tests/fixture-shadowing: on
+  tests/forbidden-test-import: on
+  tests/independent-case-loop: {exception_loops: true}
+  tests/inline-cleanup: on
+  tests/missing-await-assertion: on
+  tests/missing-case-id: {max_string_length: 100}
+  tests/missing-mock-spec: on
+  tests/missing-outcome-check: on
+  tests/missing-skip-reason: on
+  tests/nondeterministic-data: on
+  tests/opaque-assertion: on
+  tests/parameter-dependent-branch: {expected_values: true}
+  tests/private-access: on
+  tests/real-time-wait: on
+  tests/redundant-parametrization: on
+  tests/string-patch-target: on
+  tests/stubbed-subject: on
+  tests/unbounded-wait: {polling_loops: true}
+  tests/vacuous-assertion: on
+
+  typing/deprecated-async-contextmanager-return: on
+  typing/duplicate-annotated-type: on
+  typing/duplicate-literal-type: on
+  typing/forbidden-future-annotations: {mode: when-needed}
+  typing/implicit-keyword-contract: on
+  typing/literal-duplicates-enum: on
+  typing/prefer-inline-type-parameters: on
+  typing/prefer-named-mapping-key: on
+  typing/prefer-narrow-string-parameter: on
+  typing/prefer-self-return: on
+  typing/prefer-unquoted-annotations: on
+  typing/redundant-optional-collection: on
+  typing/untyped-dict-field: on
+  typing/untyped-dict-return: on
+
+  visibility/prefer-private-symbol: on
+  visibility/redundant-private-delegate: on

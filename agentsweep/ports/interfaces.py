@@ -31,4 +31,6 @@ class ProcessTable(Protocol):
 
 
 class CommandRunner(Protocol):
-    def run(self, *args: str, ok: tuple[int, ...] = (0,), timeout: int = 60) -> str: ...
+    def run(
+        self, *args: str, ok: tuple[int, ...] = (0,), timeout_seconds: int = 60
+    ) -> str: ...

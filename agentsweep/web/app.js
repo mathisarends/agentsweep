@@ -295,7 +295,6 @@ async function scan(keepNotice = false) {
   try {
     info = await (await request("disk", undefined, controller.signal)).json();
     disk(info.free);
-    $("settingsLink").hidden = !info.settings;
     $("missing").hidden = !info.missing_roots;
     for (const key of info.categories) {
       groups.set(key, null);

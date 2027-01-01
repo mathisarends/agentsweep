@@ -111,6 +111,8 @@ uv run fastapi-canon check
 uv run pytest -q
 uv run ruff check
 uv run ruff format --check
+uv run smelt style sync --check --active
+uv run smelt check --strict-coverage
 uv build
 ```
 

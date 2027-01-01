@@ -5,6 +5,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -15,14 +16,17 @@ from playwright.async_api import async_playwright
 
 from agentsweep import config
 from agentsweep.adapters.system import LocalFS, extended
+from agentsweep.app import create_app
 from agentsweep.cli import services
 from agentsweep.config import Ages, Config
 from agentsweep.domain.models import Item, allow
-from agentsweep.web.server import create_app
+from agentsweep.features.session.domain import Session
 
 
 def git(path, *args):
-    return subprocess.check_output(["git", "-C", path, *args], text=True).strip()
+    return subprocess.check_output(
+        ["git", "-C", path, *args], text=True, timeout=30
+    ).strip()
 
 
 @pytest.fixture
@@ -106,7 +110,6 @@ def test_remove_worktree_keeps_unmerged_branch(workspace, project):
 
 
 def publish(p, name="main"):
-    """Record the commit as a branch of origin, as a fetch would."""
     git(p, "update-ref", "refs/remotes/origin/" + name, "main")
 
 
@@ -140,9 +143,9 @@ def test_only_merged_unused_branches_are_removed(workspace, project):
     git(project, "branch", "done")
     assert read(workspace, "branches") == []
     publish(project)
-    # Git can keep the refs of origin in the packed file alone.
     git(project, "pack-refs", "--all")
-    shutil.rmtree(project / ".git/refs/remotes")
+    loose_refs_of_origin = project / ".git/refs/remotes"
+    shutil.rmtree(loose_refs_of_origin)
     found = {i.path.rpartition(" · ")[2]: i for i in read(workspace, "branches")}
     assert {name: i.verdict.allowed for name, i in found.items()} == {
         "done": True,
@@ -192,8 +195,8 @@ def test_cache_requires_signature_and_main_repo_ownership(workspace, project):
     cache.mkdir()
     (cache / ".gitignore").write_text("*\n")
     (cache / "CACHEDIR.TAG").write_text("missing signature")
-    # This invalid Git fixture must not register the same worktree twice.
-    (project / "nested/.git/worktrees").mkdir(parents=True)
+    invalid_nested_repository = project / "nested/.git"
+    (invalid_nested_repository / "worktrees").mkdir(parents=True)
     (item,) = read(workspace, "worktrees")
     assert not item.verdict.allowed
     (cache / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n")
@@ -299,11 +302,11 @@ def test_rename_failure_skips_item(workspace, project, monkeypatch):
     assert dep.exists()
 
 
-def test_default_browser_paths_cannot_be_enabled():
-    for p in config.BROWSER_ROOTS:
-        fs = LocalFS(Config(roots=(p.parent,), profile_dirs=(p,)))
-        with pytest.raises(ValueError, match="Geschützter Pfad"):
-            fs.check(p / "browser-runtime-chrome-realtest", (p,))
+@pytest.mark.parametrize("path", config.BROWSER_ROOTS, ids=str)
+def test_default_browser_paths_cannot_be_enabled(path):
+    fs = LocalFS(Config(roots=(path.parent,), profile_dirs=(path,)))
+    with pytest.raises(ValueError, match="Geschützter Pfad"):
+        fs.check(path / "browser-runtime-chrome-realtest", (path,))
 
 
 def profile(project, name="browser-runtime-chrome-abcdef"):
@@ -315,7 +318,6 @@ def profile(project, name="browser-runtime-chrome-abcdef"):
 
 @pytest.fixture
 def profile_processes(monkeypatch):
-    # An unrelated, unreadable browser would protect every temporary test profile.
     processes = []
     monkeypatch.setattr(psutil, "process_iter", lambda: iter(processes))
     return processes
@@ -323,7 +325,7 @@ def profile_processes(monkeypatch):
 
 def test_unreadable_browser_protects_profile(workspace, project, profile_processes):
     profile(project)
-    browser = Mock()
+    browser = Mock(spec=psutil.Process)
     if sys.platform != "win32":
         browser.uids.return_value.real = os.geteuid()
     browser.name.return_value = "msedge.exe"
@@ -356,70 +358,73 @@ def test_extra_profile_needs_markers(workspace, project, name):
     assert candidate.verdict.allowed
 
 
+@contextmanager
+def idle_process(argument):
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(120)", argument]
+    )
+    try:
+        yield psutil.Process(proc.pid)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
 def test_active_profile_and_partial_failure(workspace, project, profile_processes):
     busy = profile(project)
     unused = profile(project, "playwright_chromiumdev_profile-qwerty")
     items = read(workspace, "browser_profiles")
     assert len(items) == 2 and all(i.verdict.allowed for i in items)
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            "import time; time.sleep(120)",
-            f"--user-data-dir={busy}",
-        ]
-    )
-    try:
-        profile_processes.append(psutil.Process(proc.pid))
+    with idle_process(f"--user-data-dir={busy}") as process:
+        profile_processes.append(process)
         results = remove(workspace, *sorted(items, key=lambda i: i.path))
-        assert [r.success for r in results] == [False, True], results
-        assert busy.exists() and not unused.exists()
-    finally:
-        proc.terminate()
-        proc.wait()
+    assert [r.success for r in results] == [False, True], results
+    assert busy.exists() and not unused.exists()
 
 
-def test_live_edge_profile(workspace, project):
+async def test_live_edge_profile(workspace, project):
     if not Path(
         "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
     ).exists():
         pytest.skip("Microsoft Edge fehlt")
     p = project.parent / "browser-runtime-chrome-realtest"
-    asyncio.run(check_edge(workspace, p))
+    await check_edge(workspace, p)
+    assert p.exists()
 
 
 @pytest.mark.usefixtures("profile_processes")
-def test_web_ui(workspace, project, monkeypatch):
+async def test_web_ui(workspace, project, monkeypatch):
     if not Path(
         "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
     ).exists():
         pytest.skip("Microsoft Edge fehlt")
     p = profile(project)
     crx = workspace[0].cleaners["crx"]
-    # Exercise selection across pages without writing real packages.
-    monkeypatch.setattr(
-        crx,
-        "collect",
-        lambda: [
-            Item(
-                category="crx",
-                path=str(project.parent / f"{i}.tmp"),
-                size=4096,
-                verdict=allow("Test"),
-            )
-            for i in range(101)
-        ],
-    )
+    more_than_one_page = [
+        Item(
+            category="crx",
+            path=str(project.parent / f"{i}.tmp"),
+            size=4096,
+            verdict=allow("Test"),
+        )
+        for i in range(101)
+    ]
+    monkeypatch.setattr(crx, "collect", lambda: more_than_one_page)
     workspace[0].cleaners = {
         "browser_profiles": workspace[0].cleaners["browser_profiles"],
         "crx": crx,
     }
-    asyncio.run(check_ui(workspace, p))
+    await check_ui(workspace, p)
+    assert not p.exists()
+
+
+def app_for(workspace):
+    return create_app(Session("key"), Config(roots=()), build=lambda _: workspace)
 
 
 async def check_ui(workspace, p):
     host = "127.0.0.1:8000"
-    transport = ASGITransport(app=create_app(*workspace, "key", host))
+    transport = ASGITransport(app=app_for(workspace))
     async with async_playwright() as pw, AsyncClient(transport=transport) as client:
         browser = await pw.chromium.launch(channel="msedge", headless=True)
         page = await browser.new_page()
@@ -459,7 +464,6 @@ async def check_ui(workspace, p):
         await page.locator("#confirm").click()
         await page.wait_for_selector("#notice:not(:empty)")
         assert "1 bereinigt" in await page.locator("#notice").inner_text()
-        assert not p.exists()
         await browser.close()
 
 
@@ -482,26 +486,23 @@ async def check_edge(workspace, p):
             assert not item.verdict.allowed
             with pytest.raises(ValueError):
                 await workspace[1].clean([item.id])
-            assert p.exists()
         finally:
             await context.close()
 
 
 @pytest.mark.usefixtures("profile_processes")
-def test_web(workspace, project):
-    profile(project)
+async def test_web(workspace, project):
+    p = profile(project)
     workspace[0].cleaners = {
         "browser_profiles": workspace[0].cleaners["browser_profiles"]
     }
     host = "127.0.0.1:8000"
     url = "http://" + host
-    transport = ASGITransport(app=create_app(*workspace, "key", host))
+    transport = ASGITransport(app=app_for(workspace))
 
-    async def check():
-        async with AsyncClient(transport=transport, base_url=url) as client:
-            await check_api(client, url)
-
-    asyncio.run(check())
+    async with AsyncClient(transport=transport, base_url=url) as client:
+        await check_api(client, url)
+    assert not p.exists()
 
 
 async def check_api(client, url):

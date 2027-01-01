@@ -17,8 +17,7 @@ from .base import (
 from .worktrees import listing
 
 
-def tracks_origin(store: Path) -> bool:
-    """Fixtures and package caches hold many repositories that never fetched."""
+def _tracks_origin(store: Path) -> bool:
     if (store / "refs/remotes/origin").is_dir() or (store / "reftable").is_dir():
         return True
     try:
@@ -33,8 +32,7 @@ class Branches(Base):
     def collect(self):
         items = []
         for entry in discover(self.cfg):
-            # Starting Git for every such folder can take minutes.
-            if entry.name != ".git" or not tracks_origin(entry):
+            if entry.name != ".git" or not _tracks_origin(entry):
                 continue
             try:
                 items += self.inspect(entry.parent)
@@ -48,7 +46,6 @@ class Branches(Base):
         if not worktrees:
             return []
         target, contained = merged(self.cmd, repo)
-        # Without origin nothing tells finished work from work in progress.
         if not target:
             return []
         used = {data["branch"]: path for path, data in worktrees if "branch" in data}

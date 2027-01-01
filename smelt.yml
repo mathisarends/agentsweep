@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mathisarends/smelt/v0.43.0/docs/schema/smelt.schema.json
+version: 6
+extends: [.smelt/style.yml]
+
+project:
+  root_packages: [agentsweep]
+  source_roots: [.]
+  test_roots: [tests]
+  exclude:
+    - path: packaging
+      reason: Build scripts run on their own and are not part of the app.
+
+# The core decides what may be deleted. It reaches files, processes and tools only through ports,
+# so every cleanup passes the recheck and the log in CleanService.
+architecture:
+  import_graph: {cycles: [modules]}
+  layers: {core: [], outer: [core]}
+  layer_modules:
+    core:
+      - agentsweep.config
+      - agentsweep.domain
+      - agentsweep.features.cleanup.application
+      - agentsweep.paths
+      - agentsweep.ports
+    outer: [agentsweep]
+
+docs:
+  allow: [README.md]
+  prose_budgets: {README.md: 1600}
+
+rules:
+  api/misplaced-dunder-all: on
+  architecture/forbidden-layer-dependency: on
+  architecture/import-cycle: on
+  complexity/inline-constructor-receiver: on
+  modeling/duplicate-str-enum: on
+  typing/prefer-type-statement: on
+  visibility/foreign-private-access: on

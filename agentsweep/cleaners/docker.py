@@ -21,10 +21,12 @@ def _engine():
 ENGINE = _engine()
 
 
+# smelt: ignore[modeling/implicit-duration-unit] -- rename after the open Docker changes are merged
 def docker(cmd: CommandRunner, *args: str, timeout: int = 60) -> str:
-    return cmd.run("docker", "--host", ENGINE, *args, timeout=timeout)
+    return cmd.run("docker", "--host", ENGINE, *args, timeout_seconds=timeout)
 
 
+# smelt: ignore[visibility/prefer-private-symbol] -- rename after the open Docker changes are merged
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
@@ -82,8 +84,6 @@ class DockerImages(Base):
         return items
 
     def execute(self, item):
-        # A global prune can also remove unselected images. Pin to the verified ID,
-        # refuse dependent containers and keep all parent layers.
         docker(self.cmd, "image", "rm", "--no-prune", item.tool, timeout=600)
         return result(item, True, "Image entfernt")
 
@@ -107,6 +107,7 @@ class DockerBuildCache(Base):
         amount = min(excess, reclaim)
         reason = f"{total / 1e9:.2f} GB belegt, Limit {limit} GB"
         verdict = allow(reason) if amount else protect(reason + " · nichts freizugeben")
+        # smelt: ignore[complexity/inline-aggregate-argument] -- repair after the open Docker changes are merged
         return [
             Item(
                 category=self.id,

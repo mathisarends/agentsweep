@@ -19,15 +19,14 @@ from .base import (
     protect,
 )
 
-type Record = tuple[Path, dict[str, str]]
+type _Record = tuple[Path, dict[str, str]]
 
 
-def listing(cmd: CommandRunner, repo: Path) -> tuple[Record, ...]:
-    """Every worktree of a repository, the main one first."""
+def listing(cmd: CommandRunner, repo: Path) -> tuple[_Record, ...]:
     return shared((listing, cmd, repo), lambda: tuple(_listing(cmd, repo)))
 
 
-def _listing(cmd: CommandRunner, repo: Path) -> Iterator[Record]:
+def _listing(cmd: CommandRunner, repo: Path) -> Iterator[_Record]:
     raw = git(cmd, repo, "worktree", "list", "--porcelain", "-z")
     for n, record in enumerate(raw.split("\0\0")):
         if not record:
@@ -37,21 +36,20 @@ def _listing(cmd: CommandRunner, repo: Path) -> Iterator[Record]:
             key, _, value = line.partition(" ")
             data[key] = value
         path = Path(data["worktree"])
-        # Git can walk up to an enclosing repository when it finds an invalid
-        # .git directory in a fixture or a package cache.
-        if not n and path != repo:
+        git_found_an_enclosing_repo = n == 0 and path != repo
+        if git_found_an_enclosing_repo:
             return
         yield path, data
 
 
-def records(cmd: CommandRunner, repo: Path) -> tuple[Record, ...]:
+def _linked_worktrees(cmd: CommandRunner, repo: Path) -> tuple[_Record, ...]:
     return listing(cmd, repo)[1:]
 
 
-PY_CACHES = {".pytest_cache", ".mypy_cache", ".ruff_cache"}
+_PY_CACHES = {".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
 
-def tagged_cache(path):
+def _tagged_cache(path):
     tag = path / "CACHEDIR.TAG"
     try:
         plain(tag)
@@ -71,12 +69,12 @@ class Worktrees(Folder):
                 continue
             repo = entry.parent
             try:
-                # Git keeps a registration here for every linked worktree.
+                registrations = entry / "worktrees"
                 try:
-                    plain(entry / "worktrees")
+                    plain(registrations)
                 except FileNotFoundError:
                     continue
-                for p, _data in records(self.cmd, repo):
+                for p, _data in _linked_worktrees(self.cmd, repo):
                     try:
                         items.append(self.inspect(p, repo))
                     except Exception as exc:
@@ -88,7 +86,9 @@ class Worktrees(Folder):
     def state(self, p, repo):
         plain(repo / ".git")
         plain(p / ".git")
-        data = next((d for path, d in records(self.cmd, repo) if p == path), None)
+        data = next(
+            (d for path, d in _linked_worktrees(self.cmd, repo) if p == path), None
+        )
         if not data or "prunable" in data:
             raise ValueError("Worktree nicht registriert")
         if "locked" in data:
@@ -143,11 +143,11 @@ class Worktrees(Folder):
             parent = p
             for component in path.relative_to(p).parts[:-1]:
                 parent = parent / component
-                if component in OUTPUTS or component in PY_CACHES:
+                if component in OUTPUTS or component in _PY_CACHES:
                     if parent not in known:
                         known[parent] = (
-                            tagged_cache(parent)
-                            if component in PY_CACHES
+                            _tagged_cache(parent)
+                            if component in _PY_CACHES
                             else generated(parent)
                         )
                     if known[parent]:
@@ -193,6 +193,5 @@ class Worktrees(Folder):
         try:
             delete_branch(self.cmd, item.repo, branch)
         except Exception:
-            # The worktree is already gone. Report what remains.
             return f"Entfernt, Branch {name} blieb erhalten"
         return f"Entfernt samt Branch {name} ({head[:7]})"

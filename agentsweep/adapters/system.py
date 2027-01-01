@@ -16,6 +16,16 @@ from agentsweep.domain.snapshot import check_cancelled, shared, snapshot
 from agentsweep.paths import BROWSER_ROOTS, CONFIG, LOG, MACOS, VOLUME, WINDOWS
 
 
+def plain(p: Path):
+    if not p.is_absolute() or ".." in p.parts or _has_windows_alias(p):
+        raise ValueError(f"Unsicherer Pfad {p}")
+    for parent in (*reversed(p.parents), p):
+        if linked(os.lstat(extended(parent))):
+            raise ValueError(f"Verknüpfung im Pfad {parent}")
+    if p.resolve(strict=True) != p:
+        raise ValueError(f"Abweichender Zielpfad {p}")
+
+
 def extended(p: Path):
     return "\\\\?\\" + str(p) if WINDOWS else str(p)
 
@@ -26,9 +36,7 @@ def linked(s):
     return stat.S_ISLNK(s.st_mode)
 
 
-def overlap(a: Path, b: Path):
-    # Most macOS volumes ignore case and Unicode normalization differences
-    # even though pathlib's POSIX comparisons are case sensitive.
+def _overlap(a: Path, b: Path):
     if MACOS:
         a = Path(normalize("NFD", str(a)).casefold())
         b = Path(normalize("NFD", str(b)).casefold())
@@ -36,7 +44,6 @@ def overlap(a: Path, b: Path):
 
 
 def mount_points() -> frozenset[Path]:
-    # A Linux bind mount may have the very same device ID as its parent.
     if WINDOWS:
         return frozenset()
     return shared(
@@ -45,27 +52,15 @@ def mount_points() -> frozenset[Path]:
     )
 
 
-def plain(p: Path):
-    if (
-        not p.is_absolute()
-        or ".." in p.parts
-        or (
-            WINDOWS
-            and (
-                len(p.drive) != 2
-                or any(c.endswith((" ", ".")) or ":" in c for c in p.parts[1:])
-            )
-        )
-    ):
-        raise ValueError(f"Unsicherer Pfad {p}")
-    for parent in (*reversed(p.parents), p):
-        if linked(os.lstat(extended(parent))):
-            raise ValueError(f"Verknüpfung im Pfad {parent}")
-    if p.resolve(strict=True) != p:
-        raise ValueError(f"Abweichender Zielpfad {p}")
+def _has_windows_alias(p: Path) -> bool:
+    if not WINDOWS:
+        return False
+    return len(p.drive) != 2 or any(
+        c.endswith((" ", ".")) or ":" in c for c in p.parts[1:]
+    )
 
 
-@dataclass
+@dataclass(frozen=False, slots=True)
 class Tree:
     size: int = 0
     shared: int = 0
@@ -76,21 +71,20 @@ class Tree:
 
 
 def measure(p: Path, *, worktree: bool = False) -> Tree:
-    """Fingerprint every entry, including directory identity, without following reparse points."""
     return shared((measure, p, worktree), lambda: _measure(p, worktree))
 
 
 def _measure(p: Path, worktree: bool) -> Tree:
     total = Tree()
     digest = blake2b()
-    device = os.lstat(extended(p)).st_dev
+    directory_device = os.lstat(extended(p)).st_dev
 
     def visit(path: str, rel: str):
         check_cancelled()
         s = os.lstat(path)
         if linked(s):
             raise ValueError("Ordner wurde durch eine Verknüpfung ersetzt")
-        if not WINDOWS and (s.st_dev != device or s.st_uid != os.geteuid()):
+        if not WINDOWS and (s.st_dev != directory_device or s.st_uid != os.geteuid()):
             raise ValueError("Anderer Eigentümer oder eingebundener Datenträger")
         digest.update(
             os.fsencode(
@@ -98,23 +92,16 @@ def _measure(p: Path, worktree: bool) -> Tree:
             )
         )
         total.latest = max(total.latest, s.st_mtime)
+        at_worktree_root = worktree and not rel
         with os.scandir(path) as entries:
             for e in sorted(entries, key=lambda x: x.name):
                 name = e.name.lower()
                 key = rel + e.name
                 info = e.stat(follow_symlinks=False)
-                if not WINDOWS and (
-                    info.st_uid != os.geteuid()
-                    or not (
-                        stat.S_ISDIR(info.st_mode)
-                        or stat.S_ISREG(info.st_mode)
-                        or linked(info)
-                    )
-                ):
+                if _foreign_or_special(info):
                     total.risk = "Fremde Datei oder Spezialdatei"
                 if (
-                    worktree
-                    and not rel
+                    at_worktree_root
                     and name == ".git"
                     and not linked(info)
                     and e.is_file()
@@ -131,9 +118,7 @@ def _measure(p: Path, worktree: bool) -> Tree:
                     total.links = True
                     digest.update(str((key, info.st_mtime_ns, "link")).encode())
                 elif e.is_dir(follow_symlinks=False):
-                    # Overlay filesystems can report a different device for
-                    # ordinary files. Only compare directories with directories.
-                    if not WINDOWS and info.st_dev != device:
+                    if not WINDOWS and info.st_dev != directory_device:
                         raise ValueError("Enthält einen eingebundenen Datenträger")
                     if worktree and name in {
                         ".venv",
@@ -143,46 +128,58 @@ def _measure(p: Path, worktree: bool) -> Tree:
                         "target",
                     }:
                         child = measure(p / key, worktree=False)
-                        total.size += child.size
-                        total.shared += child.shared
-                        total.latest = max(total.latest, child.latest)
-                        total.links |= child.links
-                        total.risk = total.risk or child.risk
+                        _add_child(total, child)
                         digest.update(str((key, child.fingerprint)).encode())
                     else:
                         visit(e.path, key + "/")
                 else:
-                    # DirEntry.stat does not supply st_nlink on Windows.
-                    s = os.lstat(e.path) if WINDOWS else info
-                    digest.update(
-                        str(
-                            (key, s.st_ino, s.st_size, s.st_mtime_ns, s.st_nlink)
-                        ).encode()
+                    info_with_links = os.lstat(e.path) if WINDOWS else info
+                    identity = (
+                        key,
+                        info_with_links.st_ino,
+                        info_with_links.st_size,
+                        info_with_links.st_mtime_ns,
+                        info_with_links.st_nlink,
                     )
-                    total.latest = max(total.latest, s.st_mtime)
-                    if s.st_nlink > 1:
-                        total.shared += s.st_size
+                    digest.update(str(identity).encode())
+                    total.latest = max(total.latest, info_with_links.st_mtime)
+                    if info_with_links.st_nlink > 1:
+                        total.shared += info_with_links.st_size
                     else:
-                        total.size += s.st_size
+                        total.size += info_with_links.st_size
 
     visit(extended(p), "")
     total.fingerprint = digest.hexdigest()
     return total
 
 
+def _add_child(total: Tree, child: Tree):
+    total.size += child.size
+    total.shared += child.shared
+    total.latest = max(total.latest, child.latest)
+    total.links |= child.links
+    total.risk = total.risk or child.risk
+
+
+def _foreign_or_special(info: os.stat_result) -> bool:
+    if WINDOWS:
+        return False
+    return info.st_uid != os.geteuid() or not (
+        stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode) or linked(info)
+    )
+
+
 class LocalFS:
     def __init__(self, cfg: Config):
         self.protected = (*BROWSER_ROOTS, *cfg.protected, LOG.parent, CONFIG.parent)
         if not WINDOWS:
-            # User selections such as /tmp on macOS may alias /private/tmp.
-            self.protected = frozenset(self.protected) | {
-                p.resolve() for p in self.protected
-            }
+            link_targets = {p.resolve() for p in self.protected}
+            self.protected = frozenset(self.protected) | link_targets
 
     def check(self, path, roots, *, allow_root=False, file=False):
         if not any(path.is_relative_to(r) and (allow_root or path != r) for r in roots):
             raise ValueError("Außerhalb der erlaubten Wurzeln")
-        if any(overlap(path, r) for r in self.protected):
+        if any(_overlap(path, r) for r in self.protected):
             raise ValueError("Geschützter Pfad")
         plain(path)
         if not WINDOWS and (
@@ -198,7 +195,7 @@ class LocalFS:
             raise ValueError("Kein zulässiger Ordner")
 
     def remove(self, path):
-        def retry(fn, name, error):
+        def make_writable_and_retry(fn, name, error):
             s = os.lstat(name)
             if not isinstance(error, PermissionError) or linked(s) or s.st_nlink > 1:
                 raise error
@@ -206,17 +203,14 @@ class LocalFS:
             fn(name)
 
         plain(path)
-        # On POSIX use fd-based rmtree. Do not chmod user files on errors.
-        shutil.rmtree(extended(path), onexc=retry if WINDOWS else None)
+        on_error = make_writable_and_retry if WINDOWS else None
+        shutil.rmtree(extended(path), onexc=on_error)
 
     def free(self):
         return shutil.disk_usage(VOLUME).free
 
 
 class Processes:
-    def snapshot(self) -> tuple[str, bool]:
-        return shared((Processes, self), self._snapshot)
-
     def _snapshot(self) -> tuple[str, bool]:
         paths = []
         unknown_browser = False
@@ -236,11 +230,9 @@ class Processes:
                             case _:
                                 value = " ".join(proc.cmdline())
                         if value:
-                            paths.append(
-                                value.replace("/", "\\").casefold()
-                                if WINDOWS
-                                else value
-                            )
+                            if WINDOWS:
+                                value = value.replace("/", "\\").casefold()
+                            paths.append(value)
                     except psutil.AccessDenied:
                         if name in {
                             "chrome.exe",
@@ -262,7 +254,7 @@ class Processes:
         return "\n".join(paths), unknown_browser
 
     def busy(self, path, *, browser=False):
-        paths, unknown_browser = self.snapshot()
+        paths, unknown_browser = shared((Processes, self), self._snapshot)
         needle = str(path).casefold() if WINDOWS else str(path)
         if MACOS:
             needle = normalize("NFD", needle).casefold()
@@ -272,25 +264,26 @@ class Processes:
 
 class Commands:
     @staticmethod
-    def output(proc, timeout):
-        # A scan can be stopped while Git or Docker is still reading data.
-        # A confirmed cleanup has no scan snapshot and runs to completion.
+    def output(proc, timeout_seconds):
+        scan_can_be_stopped = snapshot.get() is not None
         try:
-            if snapshot.get() is None:
-                return proc.communicate(timeout=timeout)
-            deadline = monotonic() + timeout
+            if not scan_can_be_stopped:
+                return proc.communicate(timeout=timeout_seconds)
+            deadline = monotonic() + timeout_seconds
             while True:
                 check_cancelled()
                 try:
                     return proc.communicate(timeout=min(0.25, deadline - monotonic()))
                 except subprocess.TimeoutExpired:
                     if monotonic() >= deadline:
-                        raise subprocess.TimeoutExpired(proc.args, timeout) from None
+                        raise subprocess.TimeoutExpired(
+                            proc.args, timeout_seconds
+                        ) from None
         except BaseException:
             proc.kill()
             raise
 
-    def run(self, *args, ok=(0,), timeout=60):
+    def run(self, *args, ok=(0,), timeout_seconds=60):
         check_cancelled()
         name = args[0]
         suffix = ".cmd" if name in {"npm", "pnpm"} else ".exe"
@@ -298,13 +291,7 @@ class Commands:
         if not exe:
             raise RuntimeError(f"{name} nicht installiert")
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        # PyInstaller redirects the dynamic loader to the app's own libraries.
-        # System tools must run against their normal versions.
-        if not WINDOWS and getattr(sys, "frozen", False):
-            if "LD_LIBRARY_PATH_ORIG" in env:
-                env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
-            else:
-                env.pop("LD_LIBRARY_PATH", None)
+        _restore_system_libraries(env)
         if name == "docker":
             for key in ("DOCKER_CONTEXT", "DOCKER_HOST", "BUILDX_BUILDER"):
                 env.pop(key, None)
@@ -324,10 +311,20 @@ class Commands:
             stderr=subprocess.PIPE,
             creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0,
         ) as proc:
-            stdout, stderr = self.output(proc, timeout)
+            stdout, stderr = self.output(proc, timeout_seconds)
         if proc.returncode not in ok:
             raise RuntimeError(
                 f"{name} ({proc.returncode}) "
                 + stderr.decode("utf8", "replace").strip()[:350]
             )
         return stdout.decode("utf8")
+
+
+def _restore_system_libraries(env: dict[str, str]):
+    runs_from_bundle = getattr(sys, "frozen", False)
+    if WINDOWS or not runs_from_bundle:
+        return
+    if "LD_LIBRARY_PATH_ORIG" in env:
+        env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
+    else:
+        env.pop("LD_LIBRARY_PATH", None)

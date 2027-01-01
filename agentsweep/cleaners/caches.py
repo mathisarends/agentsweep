@@ -3,7 +3,7 @@ from pathlib import Path
 
 from .base import Base, Item, allow, measure, protect, result
 
-TOOLS = {
+_TOOLS = {
     "uv": (("cache", "dir"), ("cache", "prune")),
     "npm": (("config", "get", "cache"), ("cache", "clean", "--force")),
     "pnpm": (("store", "path"), ("store", "prune")),
@@ -14,13 +14,12 @@ class Caches(Base):
     id = "caches"
 
     def path(self, tool):
-        raw = self.cmd.run(tool, *TOOLS[tool][0]).strip()
+        raw = self.cmd.run(tool, *_TOOLS[tool][0]).strip()
         if not raw or len(raw.splitlines()) != 1:
             raise ValueError("Cache-Pfad unbekannt")
         p = Path(raw)
         self.fs.check(p, self.cfg.cache_dirs, allow_root=True)
         if tool == "npm":
-            # npm cache clean targets the content-addressed cache, not _npx.
             p = p / "_cacache"
             self.fs.check(p, self.cfg.cache_dirs)
         return p
@@ -28,7 +27,7 @@ class Caches(Base):
     def inspect(self, tool):
         path = self.path(tool)
         tree = measure(path)
-        verdict = allow(" ".join((tool, *TOOLS[tool][1])) + " · Größe vor Bereinigung")
+        verdict = allow(" ".join((tool, *_TOOLS[tool][1])) + " · Größe vor Bereinigung")
         if tree.links:
             verdict = protect("Verknüpfungen im Cache")
         elif tree.risk:
@@ -46,7 +45,7 @@ class Caches(Base):
 
     def collect(self):
         items = []
-        for tool in TOOLS:
+        for tool in _TOOLS:
             try:
                 items.append(self.inspect(tool))
             except Exception as exc:
@@ -59,5 +58,5 @@ class Caches(Base):
     def execute(self, item):
         if self.path(item.tool) != Path(item.path):
             raise ValueError("Cache-Pfad geändert")
-        self.cmd.run(item.tool, *TOOLS[item.tool][1], timeout=1800)
+        self.cmd.run(item.tool, *_TOOLS[item.tool][1], timeout_seconds=1800)
         return result(item, True, f"{item.tool} bereinigt")

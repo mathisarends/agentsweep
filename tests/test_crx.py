@@ -4,7 +4,9 @@ import io
 import json
 import os
 import struct
+import sys
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,6 +14,7 @@ import pytest
 
 from agentsweep import config
 from agentsweep.adapters.windows.system import check_unused
+from agentsweep.cleaners import crx
 from agentsweep.cli import main, services
 from agentsweep.config import Ages, Config
 
@@ -27,6 +30,7 @@ def download(parent, *, manifest=True):
                 ),
             )
         z.writestr("images/icon.png", b"icon")
+    # smelt: ignore[tests/nondeterministic-data] -- Chromium names downloads with a random UUID
     path = parent / f"{uuid4()}.tmp"
     path.write_bytes(
         struct.pack("<4sII", b"Cr24", 3, 6) + b"header" + stream.getvalue()
@@ -81,6 +85,7 @@ def test_crx_selection_and_log(workspace, tmp_path):
 
 
 def test_only_valid_temp_extensions(workspace, tmp_path):
+    # smelt: ignore[tests/nondeterministic-data] -- Chromium names downloads with a random UUID
     (tmp_path / f"{uuid4()}.tmp").write_bytes(b"personal")
     download(tmp_path).rename(tmp_path / "my-extension.crx")
     bad = download(tmp_path)
@@ -145,19 +150,24 @@ def test_crx_error_does_not_stop_batch(workspace, tmp_path):
     assert first.exists() and not other.exists()
 
 
+@contextmanager
+def fully_shared_handle(path, access):
+    handle = _winapi.CreateFile(str(path), access, 7, 0, _winapi.OPEN_EXISTING, 0, 0)
+    try:
+        yield
+    finally:
+        _winapi.CloseHandle(handle)
+
+
 @pytest.mark.parametrize(
     "access", [_winapi.GENERIC_READ, _winapi.GENERIC_WRITE, 0x10000]
 )
 def test_exclusive_probe_rejects_even_fully_shared_handles(tmp_path, access):
     p = tmp_path / "in-use"
     p.write_bytes(b"keep")
-    handle = _winapi.CreateFile(str(p), access, 7, 0, _winapi.OPEN_EXISTING, 0, 0)
-    try:
-        with pytest.raises(OSError) as exc:
-            check_unused(p)
-        assert exc.value.winerror == 32
-    finally:
-        _winapi.CloseHandle(handle)
+    with fully_shared_handle(p, access), pytest.raises(OSError) as exc:
+        check_unused(p)
+    assert exc.value.winerror == 32
     check_unused(p)
     assert p.read_bytes() == b"keep"
 
@@ -179,25 +189,32 @@ def test_crx_rollback(workspace, tmp_path, monkeypatch):
     def busy(_):
         raise PermissionError("locked")
 
-    monkeypatch.setattr("agentsweep.cleaners.crx.check_unused", busy)
+    monkeypatch.setattr(crx, "check_unused", busy)
     assert not remove(workspace, items).results[0].success
     assert p.exists()
     assert not list(tmp_path.glob(".agentsweep-*"))
 
 
-def test_scan_large_batch_and_json(workspace, tmp_path, monkeypatch, capsys):
-    paths = [download(tmp_path) for _ in range(101)]
-    monkeypatch.setattr(
-        Config, "load", lambda: Config(roots=(), max_age_days=Ages(crx=0))
-    )
-    monkeypatch.setattr("sys.argv", ["agentsweep", "scan", "crx"])
+@pytest.fixture
+def large_batch(workspace, tmp_path, monkeypatch):
+    cfg = Config(roots=(), max_age_days=Ages(crx=0))
+    monkeypatch.setattr(Config, "load", lambda: cfg)
+    return [download(tmp_path) for _ in range(101)]
+
+
+@pytest.mark.usefixtures("large_batch")
+def test_scan_summarizes_large_batch(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["agentsweep", "scan", "crx"])
     assert main() == 0
     summary = capsys.readouterr().out
     assert "101 von 101" in summary and "Einzelpfade" in summary
-    monkeypatch.setattr("sys.argv", ["agentsweep", "scan", "crx", "--json"])
+
+
+def test_json_lists_every_package_of_large_batch(large_batch, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["agentsweep", "scan", "crx", "--json"])
     assert main() == 0
     rows = json.loads(capsys.readouterr().out)
-    assert len(rows) == len(paths)
+    assert len(rows) == len(large_batch)
     assert sum(row["estimated_c"] for row in rows) == sum(
-        p.stat().st_size for p in paths
+        p.stat().st_size for p in large_batch
     )

@@ -2,6 +2,7 @@ import asyncio
 import os
 import stat
 from collections.abc import Iterator
+from copy import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -13,7 +14,7 @@ from agentsweep.domain.snapshot import check_cancelled, shared
 from agentsweep.ports.interfaces import CommandRunner, FileSystem, ProcessTable
 
 OUTPUTS = {".venv", "node_modules", ".next", "dist", "target"}
-NODE = (
+_NODE = (
     "package-lock.json",
     "npm-shrinkwrap.json",
     "yarn.lock",
@@ -21,30 +22,16 @@ NODE = (
     "bun.lock",
     "bun.lockb",
 )
-PYTHON = ("uv.lock", "poetry.lock", "Pipfile.lock", "pdm.lock", "pylock.toml")
-
-
-def marker(parent, *names):
-    for name in names:
-        p = parent / name
-        try:
-            info = os.lstat(extended(p))
-        except FileNotFoundError:
-            continue
-        if linked(info):
-            raise ValueError(f"Verknüpftes Projektmerkmal {name}")
-        if stat.S_ISREG(info.st_mode):
-            return True
-    return False
+_PYTHON = ("uv.lock", "poetry.lock", "Pipfile.lock", "pdm.lock", "pylock.toml")
 
 
 def generated(path):
     parent = path.parent
     match path.name:
         case "node_modules":
-            return marker(parent, *NODE)
+            return marker(parent, *_NODE)
         case ".venv":
-            return marker(parent, *PYTHON) and marker(path, "pyvenv.cfg")
+            return marker(parent, *_PYTHON) and marker(path, "pyvenv.cfg")
         case ".next":
             return marker(
                 parent,
@@ -62,12 +49,25 @@ def generated(path):
     return False
 
 
+def marker(parent, *names):
+    for name in names:
+        p = parent / name
+        try:
+            info = os.lstat(extended(p))
+        except FileNotFoundError:
+            continue
+        if linked(info):
+            raise ValueError(f"Verknüpftes Projektmerkmal {name}")
+        if stat.S_ISREG(info.st_mode):
+            return True
+    return False
+
+
 def discover(cfg: Config) -> tuple[Path, ...]:
     return shared((discover, cfg), lambda: tuple(_discover(cfg)))
 
 
 def _discover(cfg: Config) -> Iterator[Path]:
-    """Walk only project trees. Never enter generated content or a reparse point."""
     seen = set()
     mounts = mount_points()
     for root in cfg.roots:
@@ -105,6 +105,13 @@ def _discover(cfg: Config) -> Iterator[Path]:
                 continue
 
 
+_ORIGIN = "refs/remotes/origin/"
+
+
+def delete_branch(cmd: CommandRunner, repo: Path, ref: str) -> None:
+    git(cmd, repo, "branch", "-D", "--", ref.removeprefix("refs/heads/"))
+
+
 def git(cmd: CommandRunner, repo: Path, *args: str, ok=(0,)) -> str:
     return cmd.run(
         "git",
@@ -121,31 +128,28 @@ def git(cmd: CommandRunner, repo: Path, *args: str, ok=(0,)) -> str:
     )
 
 
-ORIGIN = "refs/remotes/origin/"
-
-
 def merged(cmd: CommandRunner, repo: Path) -> tuple[str, frozenset[str]]:
-    """The default branch of origin and the local branches it already contains."""
     return shared((merged, cmd, repo), lambda: _merged(cmd, repo))
 
 
 def _merged(cmd: CommandRunner, repo: Path) -> tuple[str, frozenset[str]]:
-    refs = {}
-    for line in git(
+    head = _ORIGIN + "HEAD"
+    usual_defaults = (_ORIGIN + "main", _ORIGIN + "master")
+    found = git(
         cmd,
         repo,
         "for-each-ref",
         "--format=%(refname) %(symref)",
-        *(ORIGIN + name for name in ("HEAD", "main", "master")),
-    ).splitlines():
+        head,
+        *usual_defaults,
+    )
+    refs = {}
+    for line in found.splitlines():
         name, _, link = line.partition(" ")
         refs[name] = link
-    # A repository created with git init has no origin/HEAD until a clone
-    # or git remote set-head writes one.
-    target = refs.get(ORIGIN + "HEAD") or next(
-        (ORIGIN + name for name in ("main", "master") if ORIGIN + name in refs), ""
-    )
-    if not target.startswith(ORIGIN):
+    default_without_head = next((ref for ref in usual_defaults if ref in refs), "")
+    target = refs.get(head) or default_without_head
+    if not target.startswith(_ORIGIN):
         return "", frozenset()
     names = git(
         cmd,
@@ -156,20 +160,15 @@ def _merged(cmd: CommandRunner, repo: Path) -> tuple[str, frozenset[str]]:
         "--format=%(refname)",
         "refs/heads",
     )
-    # The local default branch is contained in its remote most of the time.
-    return target, frozenset(names.split()) - {local(target)}
+    local_default = local(target)
+    return target, frozenset(names.split()) - {local_default}
 
 
 def local(target: str) -> str:
-    return "refs/heads/" + target.removeprefix(ORIGIN)
+    return "refs/heads/" + target.removeprefix(_ORIGIN)
 
 
-def delete_branch(cmd: CommandRunner, repo: Path, ref: str) -> None:
-    # Git itself refuses a branch that a worktree, rebase or bisect uses.
-    git(cmd, repo, "branch", "-D", "--", ref.removeprefix("refs/heads/"))
-
-
-def repo_for(p, roots):
+def _repo_for(p, roots):
     for parent in p.parents:
         if not any(parent.is_relative_to(root) for root in roots):
             break
@@ -243,11 +242,6 @@ class Base:
         for item in await asyncio.to_thread(self.collect):
             yield item
 
-    def refresh(self, item):
-        return next(
-            i for i in self.collect() if i.path == item.path and i.tool == item.tool
-        )
-
     def verify_sync(self, item):
         if not item.verdict.allowed or item.category != self.id:
             return protect("Eintrag ist geschützt")
@@ -268,11 +262,23 @@ class Base:
         except Exception as exc:
             return protect(str(exc) or type(exc).__name__)
 
+    def refresh(self, item):
+        return next(
+            i for i in self.collect() if i.path == item.path and i.tool == item.tool
+        )
+
     async def verify(self, item):
         return await asyncio.to_thread(self.verify_sync, item)
 
     async def clean(self, item):
         return await asyncio.to_thread(self.execute, item)
+
+
+def _generated_or_unreadable(path: Path) -> bool:
+    try:
+        return generated(path)
+    except (OSError, ValueError):
+        return True
 
 
 class Folder(Base):
@@ -284,13 +290,8 @@ class Folder(Base):
 
     def candidates(self):
         for p in discover(self.cfg):
-            if p.name in self.names:
-                try:
-                    if generated(p):
-                        yield p, None
-                except (OSError, ValueError):
-                    # Let inspect report the individual error and continue.
-                    yield p, None
+            if p.name in self.names and _generated_or_unreadable(p):
+                yield p, None
 
     def collect(self):
         items = []
@@ -320,22 +321,19 @@ class Folder(Base):
             date, verdict, extra = self.criteria(p, repo, tree)
             if tree.risk:
                 verdict = protect(tree.risk)
-            return item.model_copy(
-                update={
-                    "activity": date,
-                    "verdict": verdict,
-                    "fingerprint": tree.fingerprint + extra,
-                }
+            return replace(
+                item,
+                activity=date,
+                verdict=verdict,
+                fingerprint=tree.fingerprint + extra,
             )
         except Exception as e:
-            return item.model_copy(
-                update={"verdict": protect(str(e) or type(e).__name__)}
-            )
+            return replace(item, verdict=protect(str(e) or type(e).__name__))
 
     def criteria(self, p, repo, tree):
         if p.name not in self.names or not generated(p):
             raise ValueError("Projektmerkmale fehlen")
-        repo = repo_for(p, self.cfg.roots)
+        repo = _repo_for(p, self.cfg.roots)
         if not repo:
             raise ValueError("Projektaktivität ohne Git unbekannt")
         rel = p.relative_to(repo).as_posix()

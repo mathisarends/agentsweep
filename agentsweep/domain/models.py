@@ -43,7 +43,6 @@ class Item(Model):
     @computed_field
     @property
     def estimated_c(self) -> int:
-        """Historical JSON key. Estimate for the displayed volume."""
         if (
             not self.verdict.allowed
             or self.category.startswith("docker_")
@@ -65,7 +64,7 @@ def result(item, success, reason):
 
 
 class Report(Model):
-    results: list[CleanResult]
+    results: tuple[CleanResult, ...]
     gained: int
     free: int
 

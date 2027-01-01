@@ -31,15 +31,25 @@ source-include = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "httpx>=0.28", "ruff>=0.11", "playwright>=1.50"]
+dev = [
+    "pytest>=8",
+    "httpx>=0.28",
+    "ruff>=0.11",
+    "playwright>=1.50",
+    "smelt-cli==0.43.0",
+    "pytest-asyncio>=1.5",
+]
 bundle = ["pyinstaller>=6.15,<7", "pillow>=11", "resvg-py>=0.2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.fastapi-canon.checks.composition]
-app = "agentsweep.web.server:_build_app"
-require-installed = ["agentsweep.web"]
+app = "agentsweep.app:application"
+require-installed = ["agentsweep.features"]
+require-gates = true
 require-complete = true
 fail-on = "warning"
 
