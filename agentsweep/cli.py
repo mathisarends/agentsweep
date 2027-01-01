@@ -7,6 +7,7 @@ from collections import Counter
 
 from .adapters.system import Commands, LocalFS, Processes
 from .app.services import CleanService, ScanService, unique
+from .cleaners.branches import Branches
 from .cleaners.browser_profiles import BrowserProfiles
 from .cleaners.builds import Builds
 from .cleaners.caches import Caches
@@ -22,6 +23,7 @@ if WINDOWS:
 
 CATEGORIES = (
     Worktrees,
+    Branches,
     Dependencies,
     Builds,
     BrowserProfiles,
