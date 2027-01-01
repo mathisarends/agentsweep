@@ -13,7 +13,7 @@ class SettingsLocked(Exception):
 
 
 class SettingsRejected(Exception):
-    """The message is shown to the user."""
+    pass
 
 
 class SettingsUnavailable(Exception):

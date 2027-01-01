@@ -1,5 +1,5 @@
 import sys
 
-if sys.platform != "win32":
-    # This cleaner requires Win32 exclusive-delete handles.
-    collect_ignore = ["test_crx.py"]
+WINDOWS_ONLY = ["test_crx.py"]
+
+collect_ignore = [] if sys.platform == "win32" else WINDOWS_ONLY

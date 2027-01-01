@@ -5,9 +5,9 @@ from pathlib import Path
 import tomlkit
 from pydantic import Field, NonNegativeInt, PositiveInt, field_validator
 
-from agentsweep.domain.models import Model
-from agentsweep.paths import BROWSER_ROOTS as BROWSER_ROOTS
-from agentsweep.paths import CACHES, CONFIG, TEMP, WINDOWS
+from .domain.models import Model
+from .paths import BROWSER_ROOTS as BROWSER_ROOTS
+from .paths import CACHES, CONFIG, TEMP, WINDOWS
 
 
 class Ages(Model):
@@ -52,14 +52,13 @@ class Config(Model):
     def load(cls):
         if CONFIG.exists():
             return cls.model_validate(tomllib.loads(CONFIG.read_text("utf-8-sig")))
-        return cls(
-            roots=(Path("C:/code"),)
-            if WINDOWS and Path("C:/code").is_dir()
-            else (Path.home() / "dev",)
-        )
+        root = Path.home() / "dev"
+        windows_root = Path("C:/code")
+        if WINDOWS and windows_root.is_dir():
+            root = windows_root
+        return cls(roots=(root,))
 
     def save(self, previous):
-        """Preserve comments and advanced settings when editing from the app."""
         doc = tomlkit.document()
         if CONFIG.exists():
             doc = tomlkit.parse(CONFIG.read_text("utf-8-sig"))

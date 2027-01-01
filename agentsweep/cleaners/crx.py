@@ -1,5 +1,3 @@
-"""Abandoned Chromium CRX downloads and their unpacking directories in Windows Temp."""
-
 import hashlib
 import json
 import os
@@ -26,10 +24,10 @@ DOWNLOAD = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp"
 )
 STAGE = re.compile(r"scoped_dir[0-9]{1,10}_[0-9]{1,20}")
+_MAX_PENDING_PACKAGES = 256
 
 
 def catalog(stream):
-    """Read only the manifest, never extract the ZIP or run the extension."""
     with zipfile.ZipFile(stream) as archive:
         manifest = archive.getinfo("manifest.json")
         if not 0 < manifest.file_size <= 512 * 1024 or manifest.compress_type not in (
@@ -54,7 +52,6 @@ def catalog(stream):
             for i in range(1, len(parts)):
                 dirs.add("/".join(parts[:i]))
             (dirs if entry.is_dir() else files).add(name)
-        # Chromium inserts its own verification metadata during extraction.
         dirs.add("_metadata")
         files.add("_metadata/verified_contents.json")
         return files, dirs
@@ -80,11 +77,7 @@ def package(path, info):
             "<4s4H2IH", stream.read(22)
         )
         if (
-            magic != b"PK\x05\x06"
-            or disk
-            or start
-            or comment
-            or count != n
+            (magic, disk, start, count, comment) != (b"PK\x05\x06", 0, 0, n, 0)
             or not 0 < n <= 10000
             or not 0 < size <= 4 * 1024 * 1024
             or length + 12 + offset + size + 22 != info.st_size
@@ -93,11 +86,6 @@ def package(path, info):
         stream.seek(length + 12 + offset)
         key = hashlib.sha256(header + stream.read(size)).hexdigest()
         return key, shared((catalog, key), lambda: catalog(stream))
-
-
-def children(path: Path) -> list[str]:
-    with os.scandir(extended(path)) as entries:
-        return sorted(e.name for e in entries)
 
 
 def layout(path):
@@ -121,7 +109,6 @@ class ChromiumPackages(Base):
         root = config.TEMP
         plain(root)
         items = []
-        # Bound open packages and in-flight futures even for large Temp folders.
         with (
             os.scandir(extended(root)) as entries,
             ThreadPoolExecutor(max_workers=4) as pool,
@@ -131,7 +118,7 @@ class ChromiumPackages(Base):
                 for e in entries
                 if DOWNLOAD.fullmatch(e.name) or STAGE.fullmatch(e.name)
             )
-            for batch in batched(paths, 256, strict=False):
+            for batch in batched(paths, _MAX_PENDING_PACKAGES, strict=False):
                 check_cancelled()
                 jobs = [pool.submit(copy_context().run, self.inspect, p) for p in batch]
                 for path, job in zip(batch, jobs, strict=True):
@@ -250,3 +237,8 @@ class ChromiumPackages(Base):
                 os.rename(extended(tmp), extended(path))
             raise
         return result(item, True, "Temporäres Chromium-Paket entfernt")
+
+
+def children(path: Path) -> list[str]:
+    with os.scandir(extended(path)) as entries:
+        return sorted(e.name for e in entries)

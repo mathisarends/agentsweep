@@ -1,10 +1,13 @@
 import asyncio
+import base64
 import json
+import re
+import subprocess
 from unittest.mock import Mock
 
 import pytest
 
-from agentsweep.adapters.system import LocalFS
+from agentsweep.adapters.system import Commands, LocalFS
 from agentsweep.adapters.windows.diskpart import compact
 from agentsweep.app.services import CleanService, ScanService
 from agentsweep.cleaners.caches import Caches
@@ -28,7 +31,7 @@ def harness(cls, tmp_path, cmd):
 
 def test_image_selection_and_container_refresh(tmp_path):
     unused, used = ("sha256:" + x * 64 for x in "ab")
-    cmd = Mock()
+    cmd = Mock(spec=Commands)
 
     def replies(in_use):
         return [
@@ -61,7 +64,7 @@ def test_image_selection_and_container_refresh(tmp_path):
 
 
 def test_buildx_limit(tmp_path):
-    cmd = Mock()
+    cmd = Mock(spec=Commands)
     record = json.dumps(
         {
             "ID": "x",
@@ -81,7 +84,7 @@ def test_buildx_limit(tmp_path):
 def test_cache_change(tmp_path):
     p = tmp_path / "cache"
     p.mkdir()
-    cmd = Mock()
+    cmd = Mock(spec=Commands)
     cmd.run.side_effect = [str(p), str(tmp_path), str(tmp_path), str(tmp_path)]
     items, clean = harness(Caches, tmp_path, cmd)
     assert [i.verdict.allowed for i in items] == [True, False, False]
@@ -95,7 +98,7 @@ def test_npm_estimate_excludes_npx_and_uncertain_caches(tmp_path):
     (p / "_cacache/pkg").write_bytes(b"cache")
     (p / "_npx").mkdir()
     (p / "_npx/other").write_bytes(b"other")
-    cmd = Mock()
+    cmd = Mock(spec=Commands)
     cmd.run.return_value = str(p)
     items, _ = harness(Caches, tmp_path, cmd)
     assert sum(i.estimated_c for i in items) == 5
@@ -105,7 +108,8 @@ def test_npm_estimate_excludes_npx_and_uncertain_caches(tmp_path):
 def test_compact_only_after_confirmation(tmp_path):
     p = tmp_path / "docker_data.vhdx"
     p.write_bytes(b"test")
-    cmd, elevate = Mock(), Mock()
+    cmd = Mock(spec=Commands)
+    elevate = Mock()
     assert compact(cmd, path=p, confirm=lambda _: "n", elevate=elevate) == 0
     cmd.run.assert_not_called()
     cmd.run.side_effect = ["docker-desktop", "/mnt/docker-desktop-disk\n", "", "", ""]
@@ -122,3 +126,29 @@ def test_compact_only_after_confirmation(tmp_path):
     with pytest.raises(RuntimeError):
         compact(cmd, path=p, confirm=lambda _: "j", elevate=elevate)
     elevate.assert_called_once()
+
+
+def test_elevated_diskpart_script_never_touches_disk(tmp_path, monkeypatch):
+    p = tmp_path / "docker_data.vhdx"
+    p.write_bytes(b"test")
+    cmd = Mock(spec=Commands)
+    cmd.run.side_effect = ["docker-desktop", "/mnt/docker-desktop-disk\n", "", "", ""]
+    run = Mock(spec=subprocess.run)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setenv("SystemRoot", "C:/Windows")
+    compact(cmd, path=p, confirm=lambda _: "ja")
+    run.assert_called_once()
+    (arguments,) = run.call_args.args
+    launcher = base64.b64decode(arguments[-1]).decode("utf-16-le")
+    (elevated,) = re.findall(r"-EncodedCommand (\S+)'", launcher)
+    script = base64.b64decode(elevated).decode("utf-16-le")
+    (commands,) = re.findall(r"FromBase64String\('(\S+)'\)", script)
+    assert base64.b64decode(commands).decode("utf-16-le").splitlines() == [
+        f'select vdisk file="{p}"',
+        "attach vdisk readonly",
+        "compact vdisk",
+        "detach vdisk",
+        "exit",
+    ]
+    assert "$commands | &" in script
+    assert list(tmp_path.iterdir()) == [p]

@@ -16,11 +16,13 @@ from pydantic import ValidationError
 
 from agentsweep.adapters.system import plain
 from agentsweep.app.services import CleanService, ScanService
+from agentsweep.composition import services
 from agentsweep.config import Config
 from agentsweep.domain.models import Report
 from agentsweep.paths import CONFIG, VOLUME, VOLUME_LABEL, WINDOWS
-from agentsweep.web import errors
-from agentsweep.web.schemas import (
+
+from . import errors
+from .schemas import (
     CurrentSettings,
     Disk,
     Folder,
@@ -39,13 +41,14 @@ ASSETS = {
     "/mark.svg": "image/svg+xml",
     "/inter.woff2": "font/woff2",
 }
+_MAX_HISTORY_BYTES = 1024 * 1024
+_STOPPED_SCAN_GRACE_SECONDS = 1
 
 
-def recent(log: Path, limit: int = 100) -> list[HistoryEntry]:
-    """Bound reads even after a cleanup with many thousands of entries."""
+def _recent(log: Path, limit: int = 100) -> list[HistoryEntry]:
     try:
         with log.open("rb") as stream:
-            stream.seek(max(0, stream.seek(0, 2) - 1024 * 1024))
+            stream.seek(max(0, stream.seek(0, 2) - _MAX_HISTORY_BYTES))
             lines = stream.read().splitlines()
     except FileNotFoundError:
         return []
@@ -141,7 +144,7 @@ async def clean_items(request: Request, body: Selection) -> Report:
 async def history(request: Request) -> list[HistoryEntry]:
     clean: CleanService = request.app.state.clean
     try:
-        return await asyncio.to_thread(recent, clean.log)
+        return await asyncio.to_thread(_recent, clean.log)
     except OSError as exc:
         raise errors.HistoryUnreadable from exc
 
@@ -153,14 +156,15 @@ async def settings(request: Request) -> CurrentSettings:
     pick_folder = request.app.state.pick_folder
     if cfg is None:
         raise errors.SettingsUnavailable
+    max_age_days = {
+        key: value
+        for key, value in cfg.max_age_days.model_dump().items()
+        if key in scan.cleaners
+    }
     return CurrentSettings(
         roots=cfg.roots,
         protected=cfg.protected,
-        max_age_days={
-            key: value
-            for key, value in cfg.max_age_days.model_dump().items()
-            if key in scan.cleaners
-        },
+        max_age_days=max_age_days,
         config=CONFIG,
         pick_folder=pick_folder is not None,
     )
@@ -171,7 +175,8 @@ async def folder(request: Request) -> Folder:
     pick_folder = request.app.state.pick_folder
     if pick_folder is None:
         raise errors.FolderPickerUnavailable
-    return Folder(path=await asyncio.to_thread(pick_folder))
+    path = await asyncio.to_thread(pick_folder)
+    return Folder(path=path)
 
 
 @router.post(
@@ -189,10 +194,8 @@ async def save_settings(request: Request, body: Settings) -> CurrentSettings:
 
     if cfg is None:
         raise errors.SettingsUnavailable
-    # A settings save aborts the tab's running scan. Its stream can still
-    # be unwinding when the new request arrives on a different connection.
     try:
-        await asyncio.wait_for(lock.acquire(), timeout=1)
+        await asyncio.wait_for(lock.acquire(), timeout=_STOPPED_SCAN_GRACE_SECONDS)
     except TimeoutError as exc:
         raise errors.SettingsLocked from exc
     try:
@@ -234,12 +237,23 @@ async def asset(name: str) -> FileResponse:
 feature = Feature(name="agentsweep", routers=[router])
 
 
+# smelt: ignore[visibility/prefer-private-symbol] -- tests call the app without a socket
+def create_app(scan, clean, *, token, host, cfg=None, pick_folder=None):
+    app = _build_app(token=token, host=host)
+    app.state.services = services
+    app.state.lock = asyncio.Lock()
+    app.state.scan = scan
+    app.state.clean = clean
+    app.state.cfg = cfg
+    app.state.pick_folder = pick_folder
+    return app
+
+
 def _build_app(*, token: str | None = None, host: str | None = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        # Composition checks build without a local server session.
         if not host or not token:
             return Response(status_code=403)
         headers = request.headers
@@ -270,36 +284,26 @@ def _build_app(*, token: str | None = None, host: str | None = None) -> FastAPI:
         )
         return response
 
-    return Application(
+    application = Application(
         features=[feature],
         errors=ErrorOptions(
             include_validation_errors=False,
             include_http_exceptions=False,
             include_unhandled_errors=False,
         ),
-    ).build(app)
-
-
-def create_app(scan, clean, token, host, *, cfg=None, pick_folder=None):
-    from agentsweep.cli import services
-
-    app = _build_app(token=token, host=host)
-    app.state.services = services
-    app.state.lock = asyncio.Lock()
-    app.state.scan = scan
-    app.state.clean = clean
-    app.state.cfg = cfg
-    app.state.pick_folder = pick_folder
-    return app
+    )
+    return application.build(app)
 
 
 @contextmanager
-def local_server(scan, clean, **options):
+def local_server(scan, clean, *, cfg=None, pick_folder=None):
     token = secrets.token_urlsafe(32)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         host = "127.0.0.1:" + str(sock.getsockname()[1])
-        app = create_app(scan, clean, token, host, **options)
+        app = create_app(
+            scan, clean, token=token, host=host, cfg=cfg, pick_folder=pick_folder
+        )
         server = uvicorn.Server(
             uvicorn.Config(
                 app,

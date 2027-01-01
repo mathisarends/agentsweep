@@ -1,5 +1,3 @@
-"""Share expensive reads across scan modules, never with cleanup."""
-
 import asyncio
 from collections.abc import Callable, Hashable
 from concurrent.futures import Future
@@ -17,15 +15,7 @@ class Snapshot:
 snapshot: ContextVar[Snapshot | None] = ContextVar("scan_snapshot", default=None)
 
 
-def check_cancelled():
-    """Worker threads outlive a cancelled asyncio.to_thread unless they cooperate."""
-    current: Snapshot | None = snapshot.get()
-    if current and current.stopped.is_set():
-        raise asyncio.CancelledError
-
-
 def shared[T](key: Hashable, load: Callable[[], T]) -> T:
-    """Load once per scan. Outside a scan every call reads the current state."""
     current: Snapshot | None = snapshot.get()
     if current is None:
         return load()
@@ -42,3 +32,9 @@ def shared[T](key: Hashable, load: Callable[[], T]) -> T:
             future.set_exception(exc)
             raise
     return future.result()
+
+
+def check_cancelled():
+    current: Snapshot | None = snapshot.get()
+    if current and current.stopped.is_set():
+        raise asyncio.CancelledError
