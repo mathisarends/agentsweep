@@ -1,6 +1,8 @@
+from collections.abc import Iterator
 from pathlib import Path
 
-from agentsweep.domain.snapshot import during_scan
+from agentsweep.domain.snapshot import shared
+from agentsweep.ports.interfaces import CommandRunner
 
 from .base import (
     OUTPUTS,
@@ -15,13 +17,14 @@ from .base import (
     protect,
 )
 
-
-@during_scan
-def records(cmd, repo):
-    return tuple(_records(cmd, repo))
+type Record = tuple[Path, dict[str, str]]
 
 
-def _records(cmd, repo):
+def records(cmd: CommandRunner, repo: Path) -> tuple[Record, ...]:
+    return shared((records, cmd, repo), lambda: tuple(_records(cmd, repo)))
+
+
+def _records(cmd: CommandRunner, repo: Path) -> Iterator[Record]:
     raw = git(cmd, repo, "worktree", "list", "--porcelain", "-z")
     main, *linked = raw.split("\0\0")
     # Git can walk up to an enclosing repository when it finds an invalid

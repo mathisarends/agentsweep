@@ -12,7 +12,7 @@ from unicodedata import normalize
 import psutil
 
 from agentsweep.config import Config
-from agentsweep.domain.snapshot import check_cancelled, during_scan, snapshot
+from agentsweep.domain.snapshot import check_cancelled, shared, snapshot
 from agentsweep.paths import BROWSER_ROOTS, CONFIG, LOG, MACOS, VOLUME, WINDOWS
 
 
@@ -35,12 +35,14 @@ def overlap(a: Path, b: Path):
     return a.is_relative_to(b) or b.is_relative_to(a)
 
 
-@during_scan
-def mount_points():
+def mount_points() -> frozenset[Path]:
     # A Linux bind mount may have the very same device ID as its parent.
     if WINDOWS:
         return frozenset()
-    return frozenset(Path(p.mountpoint) for p in psutil.disk_partitions(all=True))
+    return shared(
+        mount_points,
+        lambda: frozenset(Path(p.mountpoint) for p in psutil.disk_partitions(all=True)),
+    )
 
 
 def plain(p: Path):
@@ -73,9 +75,12 @@ class Tree:
     links: bool = False
 
 
-@during_scan
-def measure(p: Path, *, worktree=False):
+def measure(p: Path, *, worktree: bool = False) -> Tree:
     """Fingerprint every entry, including directory identity, without following reparse points."""
+    return shared((measure, p, worktree), lambda: _measure(p, worktree))
+
+
+def _measure(p: Path, worktree: bool) -> Tree:
     total = Tree()
     digest = blake2b()
     device = os.lstat(extended(p)).st_dev
@@ -209,8 +214,10 @@ class LocalFS:
 
 
 class Processes:
-    @during_scan
-    def snapshot(self):
+    def snapshot(self) -> tuple[str, bool]:
+        return shared((Processes, self), self._snapshot)
+
+    def _snapshot(self) -> tuple[str, bool]:
         paths = []
         unknown_browser = False
         for proc in psutil.process_iter():
@@ -219,11 +226,15 @@ class Processes:
                 if not WINDOWS and proc.uids().real != os.geteuid():
                     continue
                 name = proc.name().lower()
-                for read in (proc.exe, proc.cwd, proc.cmdline):
+                for source in ("exe", "cwd", "cmdline"):
                     try:
-                        value = read()
-                        if isinstance(value, list):
-                            value = " ".join(value)
+                        match source:
+                            case "exe":
+                                value = proc.exe()
+                            case "cwd":
+                                value = proc.cwd()
+                            case _:
+                                value = " ".join(proc.cmdline())
                         if value:
                             paths.append(
                                 value.replace("/", "\\").casefold()

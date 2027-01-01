@@ -23,3 +23,24 @@ class Settings(BaseModel):
     roots: list[Path]
     protected: list[Path]
     max_age_days: dict[str, NonNegativeInt]
+
+
+class CurrentSettings(BaseModel):
+    roots: tuple[Path, ...]
+    protected: tuple[Path, ...]
+    max_age_days: dict[str, int]
+    config: Path
+    pick_folder: bool
+
+
+class Folder(BaseModel):
+    path: str | None
+
+
+class HistoryEntry(BaseModel):
+    time: str
+    path: str
+    category: str
+    size: int
+    success: bool
+    reason: str

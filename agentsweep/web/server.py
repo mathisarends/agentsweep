@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Thread
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi_canon import Application, ErrorOptions, Feature, Router
 from pydantic import ValidationError
@@ -19,8 +19,15 @@ from agentsweep.app.services import CleanService, ScanService
 from agentsweep.config import Config
 from agentsweep.domain.models import Report
 from agentsweep.paths import CONFIG, VOLUME, VOLUME_LABEL, WINDOWS
-from agentsweep.web.errors import Busy, busy, invalid_selection, protected_entry
-from agentsweep.web.schemas import Disk, Selection, Settings
+from agentsweep.web import errors
+from agentsweep.web.schemas import (
+    CurrentSettings,
+    Disk,
+    Folder,
+    HistoryEntry,
+    Selection,
+    Settings,
+)
 
 router = Router()
 
@@ -34,7 +41,7 @@ ASSETS = {
 }
 
 
-def recent(log, limit=100):
+def recent(log: Path, limit: int = 100) -> list[HistoryEntry]:
     """Bound reads even after a cleanup with many thousands of entries."""
     try:
         with log.open("rb") as stream:
@@ -47,14 +54,14 @@ def recent(log, limit=100):
         try:
             row = json.loads(line)
             rows.append(
-                {
-                    "time": row["time"],
-                    "path": row["path"],
-                    "category": row["category"],
-                    "size": row["size"],
-                    "success": row["result"]["success"],
-                    "reason": row["result"]["reason"],
-                }
+                HistoryEntry(
+                    time=row["time"],
+                    path=row["path"],
+                    category=row["category"],
+                    size=row["size"],
+                    success=row["result"]["success"],
+                    reason=row["result"]["reason"],
+                )
             )
         except (ValueError, KeyError, TypeError):
             continue
@@ -86,12 +93,12 @@ async def disk(request: Request) -> Disk:
     )
 
 
-@router.post("/scan", response_class=StreamingResponse, raises=[busy])
+@router.post("/scan", response_class=StreamingResponse, raises=[errors.BUSY])
 async def start(request: Request) -> StreamingResponse:
     lock: asyncio.Lock = request.app.state.lock
     scan: ScanService = request.app.state.scan
     if lock.locked():
-        raise Busy
+        raise errors.Busy
     await lock.acquire()
 
     async def stream():
@@ -117,87 +124,95 @@ async def start(request: Request) -> StreamingResponse:
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 
-@router.post("/clean", raises=[busy, invalid_selection, protected_entry])
+@router.post(
+    "/clean",
+    raises=[errors.BUSY, errors.INVALID_SELECTION, errors.PROTECTED_ENTRY],
+)
 async def clean_items(request: Request, body: Selection) -> Report:
     lock: asyncio.Lock = request.app.state.lock
     clean: CleanService = request.app.state.clean
     if lock.locked():
-        raise Busy
+        raise errors.Busy
     async with lock:
         return await clean.clean(body.ids)
 
 
-@router.get("/history")
-async def history(request: Request) -> list[dict]:
-    clean = request.app.state.clean
+@router.get("/history", raises=[errors.HISTORY_UNREADABLE])
+async def history(request: Request) -> list[HistoryEntry]:
+    clean: CleanService = request.app.state.clean
     try:
         return await asyncio.to_thread(recent, clean.log)
     except OSError as exc:
-        raise HTTPException(500, "Das Protokoll ist nicht lesbar.") from exc
+        raise errors.HistoryUnreadable from exc
 
 
-@router.get("/settings")
-async def settings(request: Request) -> dict:
-    cfg = request.app.state.cfg
-    scan = request.app.state.scan
+@router.get("/settings", raises=[errors.SETTINGS_UNAVAILABLE])
+async def settings(request: Request) -> CurrentSettings:
+    cfg: Config | None = request.app.state.cfg
+    scan: ScanService = request.app.state.scan
     pick_folder = request.app.state.pick_folder
     if cfg is None:
-        raise HTTPException(404, "Not Found")
-    return {
-        "roots": cfg.roots,
-        "protected": cfg.protected,
-        "max_age_days": {
+        raise errors.SettingsUnavailable
+    return CurrentSettings(
+        roots=cfg.roots,
+        protected=cfg.protected,
+        max_age_days={
             key: value
             for key, value in cfg.max_age_days.model_dump().items()
             if key in scan.cleaners
         },
-        "config": CONFIG,
-        "pick_folder": pick_folder is not None,
-    }
+        config=CONFIG,
+        pick_folder=pick_folder is not None,
+    )
 
 
-@router.post("/folder")
-async def folder(request: Request) -> dict:
+@router.post("/folder", raises=[errors.FOLDER_PICKER_UNAVAILABLE])
+async def folder(request: Request) -> Folder:
     pick_folder = request.app.state.pick_folder
     if pick_folder is None:
-        raise HTTPException(404, "Not Found")
-    return {"path": await asyncio.to_thread(pick_folder)}
+        raise errors.FolderPickerUnavailable
+    return Folder(path=await asyncio.to_thread(pick_folder))
 
 
-@router.post("/settings")
-async def save_settings(request: Request, body: Settings) -> dict:
+@router.post(
+    "/settings",
+    raises=[
+        errors.SETTINGS_UNAVAILABLE,
+        errors.SETTINGS_LOCKED,
+        errors.SETTINGS_REJECTED,
+    ],
+)
+async def save_settings(request: Request, body: Settings) -> CurrentSettings:
     state = request.app.state
-    lock = state.lock
-    cfg = state.cfg
+    lock: asyncio.Lock = state.lock
+    cfg: Config | None = state.cfg
 
     if cfg is None:
-        raise HTTPException(404, "Not Found")
+        raise errors.SettingsUnavailable
     # A settings save aborts the tab's running scan. Its stream can still
     # be unwinding when the new request arrives on a different connection.
     try:
         await asyncio.wait_for(lock.acquire(), timeout=1)
     except TimeoutError as exc:
-        raise HTTPException(
-            409, "Ein Vorgang läuft noch. Bitte erneut speichern."
-        ) from exc
+        raise errors.SettingsLocked from exc
     try:
         values = cfg.model_dump()
         values["roots"] = tuple(dict.fromkeys(body.roots))
         values["protected"] = tuple(dict.fromkeys(body.protected))
         values["max_age_days"].update(body.max_age_days)
         try:
-            new = Config.model_validate(values)
+            new: Config = Config.model_validate(values)
             for root in set(new.roots) - set(cfg.roots):
                 plain(root)
                 if root == root.parent or not root.is_dir():
                     raise ValueError(f"Bitte einen Projektordner wählen: {root}")
             await asyncio.to_thread(new.save, cfg)
         except ValidationError as exc:
-            raise HTTPException(
-                400, "Absolute Pfade ohne .. und ganze Tage angeben."
+            raise errors.SettingsRejected(
+                "Absolute Pfade ohne .. und ganze Tage angeben."
             ) from exc
         except (OSError, ValueError) as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise errors.SettingsRejected(str(exc)) from exc
 
         log = state.clean.log
         state.scan.items.clear()
@@ -209,10 +224,10 @@ async def save_settings(request: Request, body: Settings) -> dict:
     return await settings(request)
 
 
-@router.get("/{name}")
+@router.get("/{name}", raises=[errors.ASSET_MISSING])
 async def asset(name: str) -> FileResponse:
     if "/" + name not in ASSETS:
-        raise HTTPException(404, "Not Found")
+        raise errors.AssetMissing
     return FileResponse(WEB / name, media_type=ASSETS["/" + name])
 
 

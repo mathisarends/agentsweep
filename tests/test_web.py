@@ -8,6 +8,7 @@ from fastapi_canon.error import Problem
 from httpx import ASGITransport, AsyncClient
 
 from agentsweep.app.services import CleanService, InvalidSelection, ScanService
+from agentsweep.config import Config
 from agentsweep.domain.models import Item, Report, protect
 from agentsweep.paths import VOLUME_LABEL, WINDOWS
 from agentsweep.web.server import _build_app, create_app
@@ -38,18 +39,27 @@ def test_error_contracts():
     app = create_app(Mock(), Mock(), TOKEN, HOST)
     assert not check_app(app).issues
     contracts = {
-        op.path: {(error.status, error.code) for error in op.errors}
+        (*op.methods, op.path): {(error.status, error.code) for error in op.errors}
         for op in inspect_app(app).operations
     }
     assert contracts == {
-        "/": set(),
-        "/history": set(),
-        "/settings": set(),
-        "/folder": set(),
-        "/{name}": set(),
-        "/disk": set(),
-        "/scan": {(409, "busy")},
-        "/clean": {(409, "busy"), (400, "invalid_selection"), (400, "protected_entry")},
+        ("GET", "/"): set(),
+        ("GET", "/disk"): set(),
+        ("POST", "/scan"): {(409, "busy")},
+        ("POST", "/clean"): {
+            (409, "busy"),
+            (400, "invalid_selection"),
+            (400, "protected_entry"),
+        },
+        ("GET", "/history"): {(500, "history_unreadable")},
+        ("GET", "/settings"): {(404, "settings_unavailable")},
+        ("POST", "/settings"): {
+            (404, "settings_unavailable"),
+            (409, "settings_locked"),
+            (400, "settings_rejected"),
+        },
+        ("POST", "/folder"): {(404, "folder_picker_unavailable")},
+        ("GET", "/{name}"): {(404, "asset_missing")},
     }
 
 
@@ -142,6 +152,80 @@ def test_composition_target_denies_requests_without_a_session():
     asyncio.run(check())
 
 
+def test_every_operation_requires_the_session_token():
+    app = create_app(Mock(), Mock(), TOKEN, HOST)
+
+    async def check():
+        async with client_for(app) as client:
+            client.headers.clear()
+            for op in inspect_app(app).operations:
+                for method in op.methods:
+                    response = await client.request(method, op.path)
+                    assert response.status_code == 403, op.path
+                    assert not response.content
+
+    asyncio.run(check())
+
+
+def test_unavailable_desktop_features():
+    app = create_app(Mock(), Mock(), TOKEN, HOST)
+    body = {"roots": [], "protected": [], "max_age_days": {}}
+
+    async def check():
+        async with client_for(app) as client:
+            for response in [
+                await client.get("/settings"),
+                await client.post("/settings", json=body),
+            ]:
+                check_problem(response, 404, "settings_unavailable", "Not Found")
+            response = await client.post("/folder")
+            check_problem(response, 404, "folder_picker_unavailable", "Not Found")
+
+    asyncio.run(check())
+
+
+def test_unreadable_history_stays_private(tmp_path):
+    # Opening a directory fails on every platform.
+    app = create_app(Mock(), Mock(log=tmp_path), TOKEN, HOST)
+
+    async def check():
+        async with client_for(app) as client:
+            check_problem(
+                await client.get("/history"),
+                500,
+                "history_unreadable",
+                "Das Protokoll ist nicht lesbar.",
+            )
+
+    asyncio.run(check())
+
+
+def test_settings_problems(tmp_path):
+    app = create_app(Mock(), Mock(), TOKEN, HOST, cfg=Config(roots=(tmp_path,)))
+    file = tmp_path / "file"
+    file.write_text("")
+
+    async def check():
+        async with client_for(app) as client:
+            for root, detail in [
+                ("relative", "Absolute Pfade ohne .. und ganze Tage angeben."),
+                (str(file), f"Bitte einen Projektordner wählen: {file}"),
+            ]:
+                body = {"roots": [root], "protected": [], "max_age_days": {}}
+                response = await client.post("/settings", json=body)
+                check_problem(response, 400, "settings_rejected", detail)
+            async with app.state.lock:
+                response = await client.post("/settings", json=body)
+            check_problem(
+                response,
+                409,
+                "settings_locked",
+                "Ein Vorgang läuft noch. Bitte erneut speichern.",
+            )
+
+    asyncio.run(check())
+
+
 def test_guard_and_fastapi_errors():
     app = create_app(Mock(), Mock(), TOKEN, HOST)
 
@@ -149,8 +233,7 @@ def test_guard_and_fastapi_errors():
         async with client_for(app) as client:
             for path in ["/docs", "/redoc", "/openapi.json"]:
                 response = await client.get(path)
-                assert response.status_code == 404
-                assert response.json() == {"detail": "Not Found"}
+                check_problem(response, 404, "asset_missing", "Not Found")
             invalid = await client.post("/clean", json={"ids": []})
             assert invalid.status_code == 422
             assert invalid.json()["detail"][0]["loc"] == ["body", "ids"]

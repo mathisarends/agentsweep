@@ -4,6 +4,7 @@ import re
 from datetime import datetime
 
 from agentsweep.paths import HOME, MACOS, WINDOWS
+from agentsweep.ports.interfaces import CommandRunner
 
 from .base import Base, Item, allow, old_enough, protect, result
 
@@ -20,7 +21,7 @@ def _engine():
 ENGINE = _engine()
 
 
-def docker(cmd, *args, timeout=60):
+def docker(cmd: CommandRunner, *args: str, timeout: int = 60) -> str:
     return cmd.run("docker", "--host", ENGINE, *args, timeout=timeout)
 
 
